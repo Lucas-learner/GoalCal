@@ -5,7 +5,9 @@ import { api } from '../api/client';
 import { invalidateAfterWrite, queryKeys } from '../api/queryKeys';
 import type { Availability, FeedbackCategory, Goal, Habit, User } from '../api/types';
 import { CalendarSyncSection } from '../components/CalendarSyncSection';
-import { LogOutIcon } from '../components/Icons';
+import { DesktopAccountSettings } from '../components/DesktopAccountSettings';
+import { DesktopModelSettings } from '../components/DesktopModelSettings';
+import { AdminConsoleIcon, LogOutIcon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { RemindersSection } from '../components/RemindersSection';
 import { ErrorBanner, SkeletonCard } from '../components/StateFeedback';
@@ -15,10 +17,11 @@ import { useIdempotentAction } from '../lib/useIdempotentMutation';
 import { useAppState } from '../state/AppStateContext';
 import { type CalendarPalette, type ThemePreference, useTheme } from '../theme';
 
-type SettingsSectionId = 'account' | 'schedule' | 'reminders' | 'sync' | 'archived' | 'feedback';
+type SettingsSectionId = 'account' | 'ai' | 'schedule' | 'reminders' | 'sync' | 'archived' | 'feedback';
 
 const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   'account',
+  'ai',
   'schedule',
   'reminders',
   'sync',
@@ -68,20 +71,12 @@ export function SettingsPage({ user }: { user: User | undefined }) {
     setCalendarPalette,
   } = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [section, setSectionState] = useState<SettingsSectionId>(() =>
-    parseSettingsSection(searchParams.get('section')),
-  );
-
-  useEffect(() => {
-    const param = searchParams.get('section');
-    if (param) {
-      setSectionState(parseSettingsSection(param));
-    }
-  }, [searchParams]);
+  const selectedSection = parseSettingsSection(searchParams.get('section'));
+  const section = selectedSection === 'ai' && !user?.desktop ? 'account' : selectedSection;
+  const generalLabel = user?.desktop ? t('通用', 'General') : t('通用与账号', 'General & Account');
 
   const setSection = useCallback(
     (next: SettingsSectionId) => {
-      setSectionState(next);
       setSearchParams(next === 'account' ? {} : { section: next }, { replace: true });
     },
     [setSearchParams],
@@ -382,7 +377,8 @@ export function SettingsPage({ user }: { user: User | undefined }) {
       <div className="settings-layout">
         <nav className="settings-nav" aria-label={t('设置分组', 'Settings sections')}>
           {[
-            { id: 'account' as const, label: t('通用与账号', 'General & Account') },
+            { id: 'account' as const, label: generalLabel },
+            ...(user?.desktop ? [{ id: 'ai' as const, label: t('AI 模型', 'AI model') }] : []),
             { id: 'schedule' as const, label: t('时间偏好', 'Time Preferences') },
             { id: 'reminders' as const, label: t('提醒与通知', 'Reminders') },
             { id: 'sync' as const, label: t('日历同步', 'Calendar Sync') },
@@ -402,9 +398,10 @@ export function SettingsPage({ user }: { user: User | undefined }) {
         </nav>
 
         <div>
+          {section === 'ai' ? <DesktopModelSettings /> : null}
           {section === 'account' ? (
-            <section className="settings-section" aria-label={t('通用与账号', 'General & Account')}>
-              <div className="settings-section-title">{t('通用与账号', 'General & Account')}</div>
+            <section className="settings-section" aria-label={generalLabel}>
+              <div className="settings-section-title">{generalLabel}</div>
               <ErrorBanner
                 error={
                   saveLangAction.actionError ??
@@ -415,17 +412,17 @@ export function SettingsPage({ user }: { user: User | undefined }) {
               />
               <div className="card-flat settings-card">
                 <div className="setting-row">
-                  <div className="setting-name">{t('账号', 'Account')}</div>
+                  <div className="setting-name">{user?.desktop ? t('数据存储', 'Data storage') : t('账号', 'Account')}</div>
                   <div className="setting-control" style={{ fontSize: 12, fontWeight: 600 }}>
-                    {user?.name || '—'}
+                    {user?.desktop ? t('本机使用', 'On this Mac') : user?.name || '—'}
                   </div>
                 </div>
-                <div className="setting-row">
+                {!user?.desktop ? <div className="setting-row">
                   <div className="setting-name">{t('邮箱', 'Email')}</div>
                   <div className="setting-control" style={{ fontSize: 12 }}>
                     {user?.email || t('未绑定', 'Not set')}
                   </div>
-                </div>
+                </div> : null}
                 <div className="setting-row">
                   <label className="setting-name" htmlFor="setting-timezone-select">
                     {t('时区', 'Time zone')}
@@ -504,12 +501,24 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                   </div>
                 </div>
               </div>
-              <form className="settings-logout-form" method="post" action="/_goalcal/logout?next=/app/">
-                <button type="submit" className="settings-logout-btn">
-                  <LogOutIcon />
-                  <span>{t('退出登录', 'Log out')}</span>
-                </button>
-              </form>
+              {user?.desktop ? (
+                <div className="desktop-account-section"><DesktopAccountSettings /></div>
+              ) : (
+                <div className="settings-account-actions">
+                  {user?.can_manage ? (
+                    <a className="settings-action" href="/admin/">
+                      <AdminConsoleIcon />
+                      <span>{t('管理后台', 'Admin console')}</span>
+                    </a>
+                  ) : null}
+                  <form method="post" action="/_goalcal/logout?next=/app/">
+                    <button type="submit" className="settings-action settings-logout-btn">
+                      <LogOutIcon />
+                      <span>{t('退出登录', 'Log out')}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
             </section>
           ) : null}
 
@@ -808,7 +817,7 @@ export function SettingsPage({ user }: { user: User | undefined }) {
           ) : null}
 
           {section === 'sync' ? (
-            <CalendarSyncSection timezone={user?.timezone || 'UTC'} />
+            <CalendarSyncSection timezone={user?.timezone || 'UTC'} desktop={user?.desktop} />
           ) : null}
 
           {section === 'feedback' ? (

@@ -395,7 +395,7 @@ def test_weekly_plan_api_accept_partial_undo_replace_and_isolation(tmp_path, mon
     asyncio.run(_http_flow())
 
 
-def test_migration_v15_to_v16_creates_web_weekly_plans(tmp_path):
+def test_migration_from_v15_creates_web_weekly_plans(tmp_path):
     db_path = tmp_path / "v15.db"
     with sqlite3.connect(db_path) as con:
         con.executescript(
@@ -416,6 +416,6 @@ def test_migration_v15_to_v16_creates_web_weekly_plans(tmp_path):
         engine.dispose()
 
     with sqlite3.connect(db_path) as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == migrations.VERSION == 16
+        assert con.execute("PRAGMA user_version").fetchone()[0] == migrations.VERSION
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert "web_weekly_plans" in tables

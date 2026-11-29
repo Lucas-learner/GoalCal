@@ -12,6 +12,9 @@ import type {
   CalendarSourceMutationResponse,
   CalendarSourceSyncResponse,
   CalendarSyncState,
+  DesktopAccount,
+  DesktopAIMode,
+  DesktopModelSettings,
   Draft,
   DraftStep,
   EmailRemindersMutationResponse,
@@ -259,6 +262,22 @@ export async function apiWrite<T>(
 
 export const api = {
   getMe: () => apiGet<User>('/me'),
+  getDesktopModel: () => apiGet<DesktopModelSettings>('/desktop/model'),
+  getDesktopAccount: () => apiGet<DesktopAccount>('/desktop/account'),
+  signInDesktop: (body: { username: string; password: string }) =>
+    apiWrite<DesktopAccount>('/desktop/account', 'POST', body),
+  signOutDesktop: () => apiWrite<DesktopAccount>('/desktop/account', 'DELETE', {}),
+  setDesktopAIMode: (mode: DesktopAIMode) =>
+    apiWrite<DesktopAccount>('/desktop/account/mode', 'PUT', { mode }),
+  saveDesktopModel: (body: { base_url: string; model: string; api_key?: string }) =>
+    apiWrite<DesktopModelSettings>('/desktop/model', 'PUT', body),
+  setupDesktopModel: (body: { base_url: string; model: string; api_key?: string }) =>
+    apiWrite<DesktopModelSettings>('/desktop/model/setup', 'POST', body),
+  skipDesktopModelSetup: () =>
+    apiWrite<{ ok: boolean }>('/desktop/model/skip-setup', 'POST', {}),
+  removeDesktopModel: () =>
+    apiWrite<DesktopModelSettings>('/desktop/model', 'DELETE', {}),
+  testDesktopModel: () => apiWrite<{ ok: boolean }>('/desktop/model/test', 'POST', {}),
   updateMe: (
     body: {
       lang?: '' | 'zh' | 'en';

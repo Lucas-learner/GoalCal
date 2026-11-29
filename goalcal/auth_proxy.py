@@ -556,6 +556,8 @@ def _resolve_app_next(next_value: str | None) -> str | None:
     parsed = urlsplit(next_value)
     if parsed.scheme or parsed.netloc or parsed.fragment or parsed.path.startswith("//"):
         return None
+    if parsed.path in {"/admin", "/admin/"} and not parsed.query:
+        return "/admin/"
     if parsed.path != "/app" and not parsed.path.startswith("/app/"):
         return None
     if ".." in parsed.path.split("/"):
@@ -1048,7 +1050,8 @@ _OAUTH_COOKIE_NAME = "goalcal_oauth_state"
 
 
 def _oauth_redirect_uri(request: Request, provider: str) -> str:
-    base = _public_base_url(request).rstrip("/")
+    from .config import settings
+    base = str(request.base_url).rstrip("/") if settings.desktop else _public_base_url(request).rstrip("/")
     return f"{base}/_goalcal/oauth/{provider}/callback"
 
 
@@ -1064,6 +1067,7 @@ async def oauth_start(request: Request) -> Response:
         return RedirectResponse("/_goalcal/login?next=/app/settings%3Fsection%3Dsync", status_code=303)
 
     from .crypto import sign_oauth_state
+    from .config import settings
     from .domain.sync_providers import (
         GoogleCalendarAdapter,
         OutlookCalendarAdapter,
@@ -1076,6 +1080,15 @@ async def oauth_start(request: Request) -> Response:
         return RedirectResponse("/app/settings?section=sync&oauth_error=not_configured", status_code=303)
 
     verifier, challenge = generate_pkce_pair()
+    if settings.desktop and provider == "google":
+        from .desktop_google import begin
+        state = secrets.token_urlsafe(32)
+        auth_url = GoogleCalendarAdapter.authorize_url(
+            redirect_uri=_oauth_redirect_uri(request, provider), state=state, code_challenge=challenge,
+        )
+        begin(state, token, verifier)
+        return RedirectResponse(auth_url, status_code=302, headers={"Cache-Control": "no-store"})
+
     nonce = secrets.token_urlsafe(16)
     state_token = sign_oauth_state({"uid": principal.user_id, "provider": provider, "nonce": nonce})
     cookie_token = sign_oauth_state({"uid": principal.user_id, "provider": provider, "nonce": nonce, "verifier": verifier})
@@ -1254,6 +1267,9 @@ async def oauth_callback(request: Request) -> Response:
     provider = request.path_params.get("provider", "").strip().lower()
     if provider not in {"google", "outlook"}:
         return PlainTextResponse("Not found", status_code=404)
+    from .config import settings
+    if settings.desktop and provider == "google":
+        return await _desktop_google_callback(request)
 
     def _clear_redirect(url: str) -> Response:
         r = RedirectResponse(url, status_code=302)
@@ -1328,6 +1344,47 @@ async def oauth_callback(request: Request) -> Response:
         return _clear_redirect("/app/settings?section=sync&oauth_error=exchange_failed")
 
     return _clear_redirect(f"/app/settings?section=sync&connected={provider}")
+
+
+async def _desktop_google_callback(request: Request) -> Response:
+    from .desktop_google import consume
+    from .domain.sync_providers import GoogleCalendarAdapter
+    from .i18n import pick
+
+    lang = _request_lang(request)
+    pending = consume(request.query_params.get("state", ""))
+    code = request.query_params.get("code", "")
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    if not pending or not code or request.query_params.get("error"):
+        return PlainTextResponse(pick(
+            lang, "Google 日历授权未完成。请回到 GoalCal 重试。",
+            "Google Calendar authorization was not completed. Return to GoalCal to retry.",
+        ), status_code=400, headers=headers)
+
+    def finish():
+        principal = auth.authenticate(pending.token)
+        credentials, expires_at = GoogleCalendarAdapter.exchange_code(
+            code=code, redirect_uri=_oauth_redirect_uri(request, "google"), code_verifier=pending.verifier,
+        )
+        label = GoogleCalendarAdapter.userinfo_email(credentials)
+        calendars = GoogleCalendarAdapter.discover(credentials, tz=principal.tz, ensure_goalcal=True)
+        _complete_oauth_sync_db(
+            user_id=principal.user_id, provider="google", account_label=label,
+            secrets_dict=credentials, expires_at=expires_at, calendars=calendars,
+        )
+
+    try:
+        await run_in_threadpool(finish)
+    except Exception as exc:
+        logging.getLogger("goalcal.calendar_sync").warning("desktop_google_oauth_failed error_type=%s", type(exc).__name__)
+        return PlainTextResponse(pick(
+            lang, "无法连接 Google 日历。请回到 GoalCal 重试。",
+            "Could not connect Google Calendar. Return to GoalCal to retry.",
+        ), status_code=502, headers=headers)
+    return PlainTextResponse(pick(
+        lang, "Google 日历已连接。可以关闭此标签页并回到 GoalCal。",
+        "Google Calendar is connected. Close this tab and return to GoalCal.",
+    ), headers=headers)
 
 
 async def google_webhook(request: Request) -> Response:
@@ -1480,11 +1537,16 @@ async def _lifespan(_app: Starlette):
 
 
 from .web.http import api as web_api, frontend as web_frontend
+from .web.hosted_ai import endpoint as hosted_ai_endpoint
+from .web.admin_console import console as admin_console
 
 
 app = Starlette(
     routes=[
         Route("/_goalcal/health", health, methods=["GET", "HEAD"]),
+        Route("/admin", admin_console, methods=["GET", "HEAD"]),
+        Route("/admin/", admin_console, methods=["GET", "HEAD", "POST"]),
+        Route("/_goalcal/desktop-ai/{action:str}", hosted_ai_endpoint, methods=["GET", "POST"]),
         Route("/favicon.svg", public_brand_icon, methods=["GET", "HEAD"]),
         Route("/favicon.ico", public_brand_icon, methods=["GET", "HEAD"]),
         Route("/apple-touch-icon.png", public_brand_icon, methods=["GET", "HEAD"]),

@@ -35,23 +35,40 @@ class LLMClient:
         timeout: float = 30,
         max_retries: int = 0,
         max_tokens: int | None = None,
+        charge_usage: bool = True,
     ):
-        self.api_key = api_key or settings.llm_api_key
-        self.base_url = base_url or settings.llm_base_url
-        self.model = model or settings.llm_model
+        self.managed = None
+        if settings.desktop:
+            if api_key is None and base_url is None and model is None:
+                from ..desktop_account import active_account
+                self.managed = active_account()
+            if api_key is None or base_url is None or model is None:
+                from ..desktop_model import read_model
+                config = read_model()
+                api_key = config.api_key if api_key is None else api_key
+                base_url = config.base_url if base_url is None else base_url
+                model = config.model if model is None else model
+            self.api_key = api_key
+            self.base_url = base_url
+            self.model = model
+        else:
+            self.api_key = api_key or settings.llm_api_key
+            self.base_url = base_url or settings.llm_base_url
+            self.model = model or settings.llm_model
         self.layer = layer
         self.timeout = timeout
         self.max_retries = max_retries
         self.max_tokens = max_tokens
+        self.charge_usage = charge_usage
         self._client = None
 
     @property
     def ready(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key or self.managed)
 
     def _get(self):
         if self._client is None:
-            if not self.ready:
+            if not self.api_key:
                 raise LLMUnavailable("LLM_API_KEY 未配置")
             from openai import DefaultHttpxClient, OpenAI
 
@@ -61,11 +78,13 @@ class LLMClient:
             # the optional socksio package is absent.
             proxy = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
             host = urlsplit(self.base_url).hostname
-            http_client = (
-                DefaultHttpxClient(proxy=proxy, timeout=self.timeout)
-                if proxy and host not in {"localhost", "127.0.0.1", "::1"}
-                else None
-            )
+            http_client = None
+            if settings.desktop:
+                http_client = DefaultHttpxClient(
+                    timeout=self.timeout, trust_env=False, follow_redirects=False,
+                )
+            elif proxy and host not in {"localhost", "127.0.0.1", "::1"}:
+                http_client = DefaultHttpxClient(proxy=proxy, timeout=self.timeout)
 
             self._client = OpenAI(
                 api_key=self.api_key, base_url=self.base_url,
@@ -76,7 +95,6 @@ class LLMClient:
 
     def _preflight(self):
         """认证、配额与“写事务禁外部请求”保护；返回 (client, user_id)。"""
-        client = self._get()
         from ..tenancy import current_session
         from ..quota import consume
         session = current_session.get()
@@ -92,17 +110,20 @@ class LLMClient:
                 raise LLMUnavailable("Template fallback during a write transaction")
             from ..auth import authenticate
             principal = authenticate(session.info['token'])
-            try:
-                consume(principal.user_id)
-            except RuntimeError:
-                telemetry.emit('llm_skipped', user_id=principal.user_id, layer=self.layer,
-                               reason='daily_quota')
-                # 统一成 LLMUnavailable：上游（如 L1 熔断器）把配额视为确定性降级而非故障
-                raise LLMUnavailable("Daily quota exhausted") from None
+            if self.charge_usage and not settings.desktop:
+                try:
+                    consume(principal.user_id)
+                except RuntimeError:
+                    telemetry.emit('llm_skipped', user_id=principal.user_id, layer=self.layer,
+                                   reason='daily_quota')
+                    raise LLMUnavailable("Daily quota exhausted") from None
+        client = None if self.managed else self._get()
         return client, session.info['principal'].user_id if session is not None else None
 
-    def _complete(self, system: str, user: str, temperature: float, as_json: bool,
+    def complete(self, system: str, user: str, temperature: float, as_json: bool,
                   max_tokens: int | None = None):
+        if not self.ready:
+            raise LLMUnavailable("LLM_API_KEY 未配置")
         client, user_id = self._preflight()
         started = time.perf_counter()
         kwargs = {"response_format": {"type": "json_object"}} if as_json else {}
@@ -110,18 +131,7 @@ class LLMClient:
         if tokens is not None:
             kwargs["max_tokens"] = tokens
         try:
-            resp = client.chat.completions.create(
-                model=self.model,
-                temperature=temperature,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                **kwargs,
-            )
-            if getattr(resp.choices[0], "finish_reason", None) == "length":
-                raise LLMOutputTruncated("Model output was truncated")
-            content = resp.choices[0].message.content or ""
+            content = self._request_completion(client, system, user, temperature, as_json, tokens, kwargs)
         except Exception as exc:
             telemetry.emit('llm_failed', user_id=user_id, model=self.model, layer=self.layer,
                            duration_ms=round((time.perf_counter()-started)*1000, 1),
@@ -131,13 +141,41 @@ class LLMClient:
                        duration_ms=round((time.perf_counter()-started)*1000, 1))
         return content
 
+    def _request_completion(self, client, system, user, temperature, as_json, tokens, kwargs):
+        if self.managed:
+            from ..desktop_account import HostedError, complete
+
+            try:
+                return complete(
+                    self.managed, system=system, user=user, temperature=temperature,
+                    json_mode=as_json, max_tokens=tokens, timeout=self.timeout,
+                )
+            except HostedError as exc:
+                if exc.code == "output_truncated":
+                    raise LLMOutputTruncated("Model output was truncated") from None
+                if not self.api_key:
+                    raise LLMUnavailable("GoalCal hosted AI unavailable") from None
+                client = self._get()
+        resp = client.chat.completions.create(
+            model=self.model,
+            temperature=temperature,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            **kwargs,
+        )
+        if getattr(resp.choices[0], "finish_reason", None) == "length":
+            raise LLMOutputTruncated("Model output was truncated")
+        return resp.choices[0].message.content or ""
+
     def complete_json(self, system: str, user: str, temperature: float = 0.0,
                       max_tokens: int | None = None) -> dict[str, Any]:
-        content = self._complete(system, user, temperature, as_json=True, max_tokens=max_tokens)
+        content = self.complete(system, user, temperature, as_json=True, max_tokens=max_tokens)
         return json.loads(content or "{}")
 
     def complete_text(self, system: str, user: str, temperature: float = 0.3,
                       max_tokens: int | None = None) -> str:
         """纯文本补全（普通对话回复）；与 complete_json 走同一套保护与遥测。"""
-        return self._complete(system, user, temperature, as_json=False,
+        return self.complete(system, user, temperature, as_json=False,
                               max_tokens=max_tokens).strip()

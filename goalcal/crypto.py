@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -62,7 +63,7 @@ def _fernet_key() -> bytes:
     env_key = os.getenv("GOALCAL_CREDENTIAL_KEY", "").strip()
     if env_key:
         return _coerce_fernet_key(env_key)
-    if _production_mode():
+    if settings.desktop or _production_mode():
         db_file = database_path(get_settings().db_url)
         return _load_or_create_key_file(db_file.parent / ".credential_key")
     db_url = os.getenv("GOALCAL_DB_URL", settings.db_url)
@@ -72,6 +73,10 @@ def _fernet_key() -> bytes:
 
 def _fernet() -> Fernet:
     return Fernet(_fernet_key())
+
+
+def scoped_token(purpose: str, token: str) -> str:
+    return hmac.new(_fernet_key(), f"{purpose}\0{token}".encode(), hashlib.sha256).hexdigest()
 
 
 def _state_serializer() -> URLSafeTimedSerializer:

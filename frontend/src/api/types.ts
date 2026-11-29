@@ -6,6 +6,24 @@ export interface User {
   lang?: string;
   theme?: string;
   calendar_palette?: string;
+  desktop?: boolean;
+  desktop_setup_required?: boolean;
+  can_manage?: boolean;
+}
+
+export interface DesktopModelSettings {
+  base_url: string;
+  model: string;
+  configured: boolean;
+}
+
+export type DesktopAIMode = 'managed' | 'personal';
+
+export interface DesktopAccount {
+  username: string;
+  mode: DesktopAIMode;
+  status: 'available' | 'signed_out' | 'offline' | 'unavailable' | 'session_expired' | 'quota_exhausted';
+  can_manage?: boolean;
 }
 
 export type StepStatus = 'todo' | 'done' | 'dropped';

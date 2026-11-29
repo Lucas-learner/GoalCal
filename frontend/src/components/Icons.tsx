@@ -64,6 +64,19 @@ export function SettingsIcon() {
   );
 }
 
+export function AdminConsoleIcon() {
+  return (
+    <span className="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1.2" />
+        <rect x="14" y="3" width="7" height="7" rx="1.2" />
+        <rect x="3" y="14" width="7" height="7" rx="1.2" />
+        <rect x="14" y="14" width="7" height="7" rx="1.2" />
+      </svg>
+    </span>
+  );
+}
+
 export function LogOutIcon() {
   return (
     <span className="icon" aria-hidden="true">

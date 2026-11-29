@@ -37,6 +37,8 @@ class ModelRouter:
     def client(self, layer: str) -> LLMClient:
         if layer not in LAYERS:
             raise ValueError(f"unknown LLM layer: {layer}")
+        if settings.desktop:
+            return LLMClient(layer=layer, **_LAYER_OPTIONS.get(layer, {}))
         if layer not in self._clients:
             self._clients[layer] = LLMClient(
                 api_key=_layer_value(layer, "api_key") or None,
@@ -61,4 +63,7 @@ def plan_client() -> LLMClient:
 
 def turn_client() -> LLMClient | None:
     """L1 轮引擎客户端；未启用或未配置 key 时返回 None，由调用方走降级路径。"""
-    return router.client("turn") if router.ready("turn") else None
+    if not settings.llm_enabled:
+        return None
+    client = router.client("turn")
+    return client if client.ready else None

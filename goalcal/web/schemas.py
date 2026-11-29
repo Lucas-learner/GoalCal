@@ -7,6 +7,21 @@ class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
 
+class DesktopModelInput(Input):
+    base_url: str = Field(min_length=1, max_length=2048)
+    model: str = Field(min_length=1, max_length=256)
+    api_key: str | None = Field(default=None, max_length=4096)
+
+
+class DesktopSignIn(Input):
+    username: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class DesktopAIMode(Input):
+    mode: Literal["managed", "personal"]
+
+
 class Version(Input):
     version: str = Field(min_length=1, max_length=128)
 

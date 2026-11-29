@@ -147,10 +147,10 @@ export function AppShell({
             className={({ isActive }) => `profile${isActive ? ' active' : ''}`}
           >
             <div className="avatar" aria-hidden="true">
-              {getInitials(user?.name || 'GoalCal')}
+              {getInitials(user?.desktop ? 'GoalCal' : user?.name || 'GoalCal')}
             </div>
             <div style={{ minWidth: 0 }}>
-              <div className="profile-name">{user?.name || t('账号', 'Account')}</div>
+              <div className="profile-name">{user?.desktop ? t('本机使用', 'On this Mac') : user?.name || t('账号', 'Account')}</div>
               <div className="profile-meta">{t('设置', 'Settings')}</div>
             </div>
           </NavLink>

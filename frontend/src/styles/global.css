@@ -1883,14 +1883,30 @@ button.habit-day {
   overflow: hidden;
 }
 
-.settings-logout-form {
+.desktop-setup {
+  width: min(100% - 40px, 600px);
+  margin: clamp(36px, 12vh, 112px) auto;
+}
+
+.desktop-setup > .brand {
+  width: fit-content;
+  margin-bottom: 24px;
+}
+
+.desktop-setup h1 {
+  margin-bottom: 12px;
+}
+
+.settings-account-actions {
+  display: grid;
+  gap: 16px;
   margin-top: 16px;
 }
 
-.settings-logout-btn {
+.settings-action {
   width: 100%;
   min-height: 50px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -1904,22 +1920,43 @@ button.habit-day {
   transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
 }
 
-.settings-logout-btn .icon {
+.settings-action .icon {
   color: var(--muted);
   transition: color 0.14s ease;
 }
 
-.settings-logout-btn:hover {
+.settings-action:hover {
   background: var(--surface-soft);
   border-color: var(--line-strong);
 }
 
-.settings-logout-btn:hover .icon {
+.settings-action:hover .icon {
   color: var(--ink);
 }
 
-.settings-logout-btn:active {
+.settings-action:active {
   transform: scale(0.995);
+}
+
+.desktop-account-section {
+  margin-top: 24px;
+}
+
+.desktop-account-name {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.desktop-ai-source {
+  margin: 12px 0;
+}
+
+.desktop-ai-source .settings-section-copy {
+  margin: 9px 0 0;
+}
+
+.desktop-ai-source > a {
+  margin-top: 9px;
 }
 
 .setting-row {

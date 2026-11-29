@@ -4,6 +4,9 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import { ApiError, api } from './api/client';
 import { queryKeys } from './api/queryKeys';
 import { AppShell } from './components/AppShell';
+import { BrandMark } from './components/BrandMark';
+import { DesktopAccountSettings, DesktopHostedNotice } from './components/DesktopAccountSettings';
+import { DesktopModelSettings } from './components/DesktopModelSettings';
 import { ErrorBanner, SkeletonCard } from './components/StateFeedback';
 import { useI18n } from './i18n';
 import {
@@ -84,8 +87,20 @@ export function AppContent() {
     }
   }, [user?.calendar_palette, syncCalendarPaletteFromUser]);
 
+  if (user?.desktop && user.desktop_setup_required) {
+    const completeSetup = () => queryClient.setQueryData(queryKeys.me, { ...user, desktop_setup_required: false });
+    return (
+      <main className="desktop-setup">
+        <div className="brand"><BrandMark />GoalCal</div>
+        <DesktopAccountSettings onComplete={completeSetup} />
+        <DesktopModelSettings onComplete={completeSetup} />
+      </main>
+    );
+  }
+
   return (
     <AppShell user={user}>
+      {user?.desktop ? <DesktopHostedNotice /> : null}
       {meQuery.isLoading ? (
         <SkeletonCard label={t('正在加载账号信息', 'Loading account')} />
       ) : meQuery.isError ? (

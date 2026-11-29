@@ -166,7 +166,12 @@ def create_user(
     return uid
 
 
-def login(username, password):
+def desktop_session_token(token: str) -> str:
+    from .crypto import scoped_token
+    return scoped_token("desktop-account", token)
+
+
+def login(username, password, *, desktop=False):
     identifier = username.strip().lower()[:256]
     now = time.time()
     # Reserve an attempt BEFORE password hashing, durably and atomically.
@@ -196,7 +201,9 @@ def login(username, password):
         if current['disabled'] or current['password_hash'] != row['password_hash']:
             raise AuthError('账号状态已改变，请重新登录')
         con.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
-        con.execute('INSERT INTO auth_sessions VALUES (?, ?, ?)', (digest(token), row['id'], now + ttl))
+        session_token = desktop_session_token(token) if desktop else token
+        con.execute('INSERT INTO auth_sessions VALUES (?, ?, ?)', (digest(session_token), row['id'], now + ttl))
+        con.execute('UPDATE users SET last_login_at=CURRENT_TIMESTAMP WHERE id=?', (row['id'],))
         con.execute('DELETE FROM login_limits WHERE key=?', (digest(identifier),))
     log.info('login_succeeded user_id=%s', row['id'])
     return token

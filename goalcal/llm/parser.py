@@ -41,7 +41,10 @@ def parse(
         if answer is not None:
             return answer.normalized(now), "rules:checkin"
 
-    wants_llm = settings.llm_ready if use_llm is None else (use_llm and bool(settings.llm_api_key))
+    if use_llm is None or getattr(settings, "desktop", False):
+        wants_llm = use_llm is not False and settings.llm_ready
+    else:
+        wants_llm = use_llm and bool(settings.llm_api_key)
     if wants_llm:
         try:
             action = _parse_with_llm(text, now)

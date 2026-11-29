@@ -79,7 +79,7 @@ function truncateUrl(url: string): string {
   return `${url.slice(0, 44)}…${url.slice(-18)}`;
 }
 
-export function CalendarSyncSection({ timezone }: { timezone: string }) {
+export function CalendarSyncSection({ timezone, desktop }: { timezone: string; desktop?: boolean }) {
   const queryClient = useQueryClient();
   const { recordMutationResult } = useAppState();
   const { lang, t } = useI18n();
@@ -88,6 +88,8 @@ export function CalendarSyncSection({ timezone }: { timezone: string }) {
   const syncQuery = useQuery({
     queryKey: queryKeys.calendarSync,
     queryFn: api.getCalendarSync,
+    refetchOnWindowFocus: desktop ? 'always' : undefined,
+    refetchInterval: desktop ? 5000 : false,
   });
 
   // OAuth redirect feedback
@@ -736,8 +738,12 @@ export function CalendarSyncSection({ timezone }: { timezone: string }) {
                   <div className="setting-name">Google Calendar</div>
                   <div className="sync-hint">
                     {providers.google?.configured
-                      ? t('OAuth 授权，支持实时双向同步。', 'OAuth 2.0 with real-time two-way sync.')
-                      : t('未配置服务端 Google OAuth 密钥。', 'Google OAuth keys needed.')}
+                      ? desktop
+                        ? t('在系统浏览器授权，应用运行时定期双向同步。', 'Authorize in your browser. Two-way sync runs periodically while GoalCal is open.')
+                        : t('OAuth 授权，支持实时双向同步。', 'OAuth 2.0 with real-time two-way sync.')
+                      : desktop
+                        ? t('此 Mac 版本尚未启用 Google 账号授权。', 'Google account authorization is unavailable in this Mac build.')
+                        : t('未配置服务端 Google OAuth 密钥。', 'Google OAuth keys needed.')}
                   </div>
                 </div>
                 {providers.google?.configured ? (
@@ -745,7 +751,8 @@ export function CalendarSyncSection({ timezone }: { timezone: string }) {
                     {t('连接 Google 日历', 'Connect Google')}
                   </a>
                 ) : (
-                  <button type="button" className="btn small" disabled title="GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET">
+                  <button type="button" className="btn small" disabled
+                    title={desktop ? 'Google Desktop OAuth client' : 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET'}>
                     {t('待配置密钥', 'Key needed')}
                   </button>
                 )}

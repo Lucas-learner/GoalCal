@@ -381,8 +381,11 @@ class Service:
             memory.delete_preference(self.session, self.user_id, key, scope="ui")
 
     def me(self):
+        from ..config import settings
+        from .admin_auth import can_manage
+
         user = self._get(User, self.user_id)
-        return {
+        profile = {
             "id": user.id,
             "name": user.name,
             "email": user.email,
@@ -391,6 +394,12 @@ class Service:
             "theme": self._ui_pref("theme", ("light", "dark")),
             "calendar_palette": self._ui_pref("calendar_palette", ("calm", "mono", "vivid")),
         }
+        if settings.desktop:
+            from ..desktop_model import needs_model_setup
+            profile.update(desktop=True, desktop_setup_required=needs_model_setup())
+        elif can_manage(user.id):
+            profile["can_manage"] = True
+        return profile
 
     def update_me(self, body):
         if "lang" in body:

@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse, FileResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from .. import auth, db, tenancy
-from ..config import ROOT
+from ..config import ROOT, settings
 from ..i18n import normalize_lang, parse_accept_language, pick
 from . import schemas
 from .transport_models import WebRequest
@@ -680,6 +680,9 @@ async def endpoint(request: Request, *, action, schema=None):
     from .core import ApiError
     token = request.cookies.get(COOKIE)
     lang = _request_lang(request)
+    desktop_action = action.startswith('desktop_')
+    if desktop_action and not settings.desktop:
+        return error('not_found', pick(lang, '没有找到这个操作。', 'Action not found.'), 404)
     try:
         principal, session_expires = await run_in_threadpool(auth.authenticate_session, token)
         body = {}
@@ -704,7 +707,13 @@ async def endpoint(request: Request, *, action, schema=None):
                 body = (schema or schemas.Input).model_validate(raw).model_dump(exclude_none=True)
             except (ValueError, ValidationError, TypeError):
                 return error('invalid_input', pick(lang, '输入格式有误，请检查必填项和时间。', 'Invalid input format; check required fields and times.'), 422)
-            digest = fingerprint(request.method, request.url.path, body)
+            if not desktop_action:
+                digest = fingerprint(request.method, request.url.path, body)
+        if desktop_action:
+            from .desktop import account_action, model_action
+            handler = account_action if action.startswith('desktop_account') else model_action
+            result = await run_in_threadpool(handler, action, body, lang)
+            return response(result)
         result = await run_in_threadpool(execute, token, action, request.path_params.get('id'),
                                          body, dict(request.query_params), key, digest, lang,
                                          principal=principal)
@@ -728,6 +737,16 @@ async def endpoint(request: Request, *, action, schema=None):
 
 SPECS = [
     ('/me','GET','me',None),('/me','PATCH','update_me',schemas.UpdateMe),
+    ('/desktop/model', 'GET', 'desktop_model', None),
+    ('/desktop/model', 'PUT', 'desktop_model_save', schemas.DesktopModelInput),
+    ('/desktop/model', 'DELETE', 'desktop_model_remove', None),
+    ('/desktop/model/test', 'POST', 'desktop_model_test', None),
+    ('/desktop/model/setup', 'POST', 'desktop_model_setup', schemas.DesktopModelInput),
+    ('/desktop/model/skip-setup', 'POST', 'desktop_model_skip_setup', None),
+    ('/desktop/account', 'GET', 'desktop_account', None),
+    ('/desktop/account', 'POST', 'desktop_account_login', schemas.DesktopSignIn),
+    ('/desktop/account', 'DELETE', 'desktop_account_logout', None),
+    ('/desktop/account/mode', 'PUT', 'desktop_account_mode', schemas.DesktopAIMode),
     ('/today','GET','today',None),('/goals','GET','goals',None),
     ('/habits','GET','habits',None),('/habits','POST','create_habit',schemas.CreateHabit),
     ('/habits/preview','POST','preview_habit',schemas.HabitPreview),

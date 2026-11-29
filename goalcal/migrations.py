@@ -4,7 +4,7 @@ from .models import Base
 from .web import models as _web_models
 from .web import transport_models as _transport_models
 
-VERSION = 16
+VERSION = 17
 
 
 def migrate(engine):
@@ -31,7 +31,7 @@ def migrate(engine):
             Base.metadata.create_all(con)
             columns = {r[1] for r in con.exec_driver_sql('PRAGMA table_info(users)')}
             for name, ddl in [('username', 'TEXT'), ('email', 'TEXT'), ('password_hash', 'TEXT'),
-                              ('disabled', 'BOOLEAN NOT NULL DEFAULT 0')]:
+                              ('disabled', 'BOOLEAN NOT NULL DEFAULT 0'), ('last_login_at', 'DATETIME')]:
                 if name not in columns:
                     con.exec_driver_sql(f'ALTER TABLE users ADD COLUMN {name} {ddl}')
             con.exec_driver_sql('CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users(username)')
@@ -127,6 +127,18 @@ def migrate(engine):
                 )
             if con.exec_driver_sql('PRAGMA foreign_key_check').first():
                 raise RuntimeError('Database has invalid foreign keys; repair the development copy before import')
+            con.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS ai_limits ("
+                "channel TEXT PRIMARY KEY CHECK (channel IN ('web', 'desktop')), "
+                "per_user INTEGER CHECK (per_user >= 0), total INTEGER CHECK (total >= 0))"
+            )
+            con.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS ai_user_limits ("
+                "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+                "channel TEXT NOT NULL CHECK (channel IN ('web', 'desktop')), "
+                "daily_limit INTEGER NOT NULL CHECK (daily_limit >= 0), PRIMARY KEY (user_id, channel))"
+            )
+            con.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_ai_usage_day ON ai_usage(day)")
             con.exec_driver_sql(f'PRAGMA user_version={VERSION}')
             con.commit()
         except BaseException:

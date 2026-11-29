@@ -1,0 +1,116 @@
+"""HTTPS account and bounded AI endpoints for the GoalCal desktop application."""
+import json
+import os
+import re
+
+from pydantic import Field, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+
+from .. import auth
+from ..config import settings
+from ..llm.client import LLMClient, LLMOutputTruncated
+from ..quota import desktop_quota
+from .admin_auth import can_manage
+from .http import error, response, scoped
+from .schemas import DesktopSignIn, Input
+
+
+class Completion(Input):
+    system: str = Field(min_length=1, max_length=32000)
+    user: str = Field(min_length=1, max_length=48000)
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    json_mode: bool = False
+    max_tokens: int = Field(default=2048, ge=1, le=4096)
+
+
+_TOKEN = re.compile(r"Bearer ([A-Za-z0-9_-]{43})")
+
+
+def _enabled():
+    return settings.llm_ready and os.environ.get("GOALCAL_DESKTOP_AI_ENABLED") == "1"
+
+
+def _quota_error():
+    return error("quota_exhausted", "Hosted AI daily limit reached", 429)
+
+
+async def _input(request, schema, limit):
+    if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
+        raise ValueError("Expected JSON body")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise ValueError("Request too large")
+        body.extend(chunk)
+    return schema.model_validate(json.loads(body))
+
+
+async def endpoint(request: Request):
+    if not settings.production or settings.desktop:
+        return error("not_found", "Not found", 404)
+    if request.url.scheme != "https":
+        return error("https_required", "HTTPS required", 403)
+    if request.headers.get("origin"):
+        return error("desktop_client_required", "Use the desktop app", 403)
+
+    action = request.path_params["action"]
+    try:
+        if action == "login" and request.method == "POST":
+            fields = await _input(request, DesktopSignIn, 4096)
+            token = await run_in_threadpool(auth.login, fields.username, fields.password, desktop=True)
+            principal = await run_in_threadpool(auth.authenticate, auth.desktop_session_token(token))
+            result = {"token": token, "username": principal.username, "available": _enabled()}
+            if await run_in_threadpool(can_manage, principal.user_id):
+                result["can_manage"] = True
+            return response(result)
+
+        match = _TOKEN.fullmatch(request.headers.get("authorization", ""))
+        if not match:
+            raise auth.AuthError("Invalid desktop session")
+        token = auth.desktop_session_token(match[1])
+        principal, expires = await run_in_threadpool(auth.authenticate_session, token)
+        if action == "status" and request.method == "GET":
+            await run_in_threadpool(auth.renew_session_if_needed, token, expires=expires)
+            available = _enabled()
+            if available and not await run_in_threadpool(desktop_quota, principal.user_id):
+                return _quota_error()
+            result = {"available": available}
+            if await run_in_threadpool(can_manage, principal.user_id):
+                result["can_manage"] = True
+            return response(result)
+        if action == "logout" and request.method == "POST":
+            await run_in_threadpool(auth.logout, token)
+            return response({"ok": True})
+        if action == "complete" and request.method == "POST":
+            if not _enabled():
+                return error("ai_unavailable", "Hosted AI is unavailable", 503)
+            fields = await _input(request, Completion, 192 * 1024)
+            if not await run_in_threadpool(desktop_quota, principal.user_id, reserve=True):
+                return _quota_error()
+            try:
+                content = await run_in_threadpool(_complete, token, principal, fields)
+            except LLMOutputTruncated:
+                return error("output_truncated", "Model output was truncated", 422)
+            except auth.AuthError:
+                raise
+            except Exception:
+                return error("provider_unavailable", "Hosted AI provider is unavailable", 503)
+            return response({"content": content})
+    except auth.AuthError:
+        if action == "login":
+            return error("credentials_rejected", "Sign-in failed or rate limit was reached", 401)
+        return error("session_expired", "Desktop session expired", 401)
+    except (ValueError, ValidationError):
+        return error("invalid_input", "Invalid desktop request", 422)
+    return error("not_found", "Not found", 404)
+
+
+def _complete(token, principal, fields: Completion) -> str:
+    # Keep the public desktop API fixed to the server's configured provider and model.
+    with scoped(token, principal=principal):
+        client = LLMClient(timeout=20, layer="desktop", charge_usage=False)
+        return client.complete(
+            fields.system, fields.user, fields.temperature,
+            as_json=fields.json_mode, max_tokens=fields.max_tokens,
+        )

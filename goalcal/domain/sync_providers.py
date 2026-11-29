@@ -93,7 +93,7 @@ class PushResult:
 
 
 def provider_capabilities() -> dict[str, dict]:
-    google_ready = bool(os.getenv("GOOGLE_CLIENT_ID", "").strip() and os.getenv("GOOGLE_CLIENT_SECRET", "").strip())
+    google_ready = all(GoogleCalendarAdapter._configured_credentials())
     outlook_ready = bool(os.getenv("MICROSOFT_CLIENT_ID", "").strip() and os.getenv("MICROSOFT_CLIENT_SECRET", "").strip())
     return {
         "caldav": {"configured": True, "label": "Apple iCloud / CalDAV"},
@@ -569,15 +569,25 @@ class GoogleCalendarAdapter:
     provider = "google"
 
     @staticmethod
-    def _credentials() -> tuple[str, str]:
+    def _configured_credentials() -> tuple[str, str]:
+        from ..config import settings
+        if settings.desktop:
+            from ..desktop_google import credentials
+            return credentials()
         cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
         secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+        return cid, secret
+
+    @classmethod
+    def _credentials(cls) -> tuple[str, str]:
+        cid, secret = cls._configured_credentials()
         if not cid or not secret:
             raise SyncProviderError("Google OAuth is not configured on this server")
         return cid, secret
 
     @classmethod
     def authorize_url(cls, *, redirect_uri: str, state: str, code_challenge: str) -> str:
+        from ..config import settings
         cid, _ = cls._credentials()
         params = {
             "client_id": cid,
@@ -586,11 +596,12 @@ class GoogleCalendarAdapter:
             "scope": GOOGLE_SCOPES,
             "access_type": "offline",
             "prompt": "consent",
-            "include_granted_scopes": "true",
             "state": state,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
+        if not settings.desktop:
+            params["include_granted_scopes"] = "true"
         return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
 
     @classmethod

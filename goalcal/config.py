@@ -25,14 +25,20 @@ class Settings:
     llm_base_url: str = "https://api.siliconflow.cn/v1"
     llm_model: str = "deepseek-ai/DeepSeek-V3"
     llm_enabled: bool = False
+    desktop: bool = False
 
     @property
     def llm_ready(self) -> bool:
+        if self.desktop:
+            from .desktop_account import active_account
+            from .desktop_model import read_model
+            return bool(read_model().api_key or active_account())
         return self.llm_enabled and bool(self.llm_api_key)
 
 
 def get_settings() -> Settings:
     configured_url = os.getenv("GOALCAL_DB_URL", f"sqlite:///{ROOT / 'var' / 'development' / 'goalcal.db'}")
+    desktop = _bool(os.getenv("GOALCAL_DESKTOP"))
     if _bool(os.getenv("GOALCAL_PRODUCTION"), False):
         if not configured_url.startswith("sqlite:////"):
             raise ValueError("Production requires an absolute SQLite database URL")
@@ -43,7 +49,8 @@ def get_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_base_url=os.getenv("LLM_BASE_URL", "https://api.siliconflow.cn/v1"),
         llm_model=os.getenv("LLM_MODEL", "deepseek-ai/DeepSeek-V3"),
-        llm_enabled=_bool(os.getenv("LLM_ENABLED")),
+        llm_enabled=desktop or _bool(os.getenv("LLM_ENABLED")),
+        desktop=desktop,
     )
 
 

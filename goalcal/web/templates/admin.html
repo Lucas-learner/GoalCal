@@ -1,0 +1,165 @@
+{% macro hidden(action, target=None) -%}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% if target is not none %}<input type="hidden" name="target" value="{{ target }}">{% endif %}
+{%- endmacro %}
+{% macro chart(usage) -%}
+{% set ceiling = [(usage|max(attribute='web')).web, (usage|max(attribute='desktop')).desktop, 1]|max %}
+<div class="trend" aria-label="近七天 AI 请求量">
+  <div class="legend"><span><i></i>网页</span><span><i></i>macOS 服务器</span></div>
+  {% for day in usage %}
+  <div class="trend-row">
+    <time datetime="{{ day.date }}">{{ day.date[5:] }}</time>
+    <div class="meters">
+      <meter min="0" max="{{ ceiling }}" value="{{ day.web }}" aria-label="{{ day.date }} 网页请求"></meter>
+      <meter min="0" max="{{ ceiling }}" value="{{ day.desktop }}" aria-label="{{ day.date }} macOS 服务器请求"></meter>
+    </div>
+    <div class="trend-values"><span aria-label="网页 {{ day.web }}">{{ day.web }}</span><span aria-label="macOS 服务器 {{ day.desktop }}">{{ day.desktop }}</span></div>
+  </div>
+  {% endfor %}
+</div>
+{% if usage|sum(attribute='legacy') %}
+<p class="muted small">这段时间另有 {{ usage|sum(attribute='legacy') }} 条旧版混合计数，保留用于历史参考。</p>
+{% endif %}
+{%- endmacro %}
+<!doctype html>
+<html lang="zh-CN"{% if theme %} data-theme="{{ theme }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ views[view] }} · GoalCal 管理后台</title>
+  <link rel="icon" href="/favicon.svg">
+  <style nonce="{{ nonce }}">{{ style|safe }}</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/admin/"><span class="brand-mark" aria-hidden="true"></span><strong>GoalCal</strong><span>管理后台</span></a>
+    <nav aria-label="后台导航">
+      {% for key, title in views.items() %}
+      <a href="/admin/?view={{ key }}"{% if view == key %} aria-current="page"{% endif %}>{{ title }}</a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-account"><span>{{ principal.username }}</span><a href="/app/">返回 GoalCal ↗</a></div>
+  </aside>
+  <main>
+    <div class="content">
+    <header class="page-header">
+      {% if view == 'users' and user %}<a class="back" href="/admin/?view=users">← 返回用户列表</a>{% endif %}
+      <h1>{% if view == 'users' and user %}{{ user[0].username }}{% else %}{{ views[view] }}{% endif %}</h1>
+      {% if view == 'overview' %}<p class="muted">查看账号增长、日历连接和服务器 AI 请求。</p>{% endif %}
+      {% if view == 'users' and user %}<p class="muted">账号 #{{ user[0].id }} · {{ user[0].email or '未绑定邮箱' }}</p>{% endif %}
+      {% if view == 'ai' %}<p class="muted">额度按请求次数计量，每天北京时间零点重置。已发往模型的请求占用额度。</p>{% endif %}
+      {% if view == 'feedback' %}<p class="muted">查看最近 100 条用户主动提交的反馈。</p>{% endif %}
+    </header>
+
+    {% if message %}<p class="notice error" role="alert">{{ message }}</p>{% elif saved %}<p class="notice" role="status">已保存。</p>{% endif %}
+
+    {% if view == 'overview' %}
+    <div class="cards">
+      <div class="stat"><span>注册账号</span><strong>{{ accounts.total }}</strong><small>{{ accounts.disabled }} 个已停用</small></div>
+      <div class="stat"><span>近七天新增</span><strong>{{ accounts.new }}</strong><small>注册账号数</small></div>
+      <div class="stat"><span>已连接日历</span><strong>{{ connected }}</strong><small>有有效日历连接的账号数</small></div>
+    </div>
+    <section class="panel">
+      <div class="panel-heading"><h2>近七天 AI 请求</h2><a href="/admin/?view=ai">管理额度 →</a></div>
+      {{ chart(usage) }}
+    </section>
+    {% elif view == 'ai' %}
+    <form class="quota-form" method="post" action="/admin/?view=ai">
+      {{ hidden('policy') }}
+      <div class="panel-heading"><h2>默认每日额度</h2></div>
+      <p class="muted">网页和 macOS 的每账号上限、全站上限都可留空，表示不限量。全站上限设为 0 可暂停该渠道的服务器 AI。</p>
+      <div class="quota-grid">
+        {% for key, title in [('web','网页 AI'), ('desktop','macOS 服务器 AI')] %}
+        {% set policy = policies[key] %}
+        <fieldset class="panel">
+          <legend class="sr-only">{{ title }}</legend>
+          <h2>{{ title }}</h2>
+          <p class="usage">今日已用 <b>{{ usage[key] }}</b> / {{ policy.total if policy.total is not none else '不限' }} 次</p>
+          <label>默认每账号上限 <input name="{{ key }}_per_user" type="number" min="0" max="{{ max_per_user }}" step="1" value="{{ policy.per_user if policy.per_user is not none else '' }}" placeholder="不限量"></label>
+          <label>全站上限 <input name="{{ key }}_total" type="number" min="0" max="{{ max_total }}" step="1" value="{{ policy.total if policy.total is not none else '' }}" placeholder="不限量"></label>
+        </fieldset>
+        {% endfor %}
+      </div>
+      <div class="actions"><button type="submit">保存额度</button><span class="muted small">单独调整账号额度请前往用户详情。</span></div>
+    </form>
+    {% elif view == 'feedback' %}
+    {% for row in rows %}
+    <article class="panel feedback">
+      <div class="panel-heading"><h2>{{ row.category }}</h2><span class="badge">{{ '已处理' if row.status == 'resolved' else '待处理' }}</span></div>
+      <p class="muted small"><a href="/admin/?view=users&amp;uid={{ row.user_id }}">账号 #{{ row.user_id }}</a> · {{ row.time[:16]|replace('T', ' ') }} UTC</p>
+      <p class="feedback-body">{{ row.message }}</p>
+      {% if row.status != 'resolved' %}
+      <form method="post" action="/admin/?view=feedback">{{ hidden('resolve', row.id) }}<button class="secondary" type="submit">标记为已处理</button></form>
+      {% endif %}
+    </article>
+    {% else %}<p class="panel muted">暂未收到反馈。</p>{% endfor %}
+    {% elif user %}
+    {% set profile, overrides, policies, usage = user %}
+    <div class="detail-grid">
+      <section class="panel">
+        <div class="panel-heading"><h2>账号资料</h2><span class="badge{{ ' paused' if profile.disabled else '' }}">{{ '已停用' if profile.disabled else '正常' }}</span></div>
+        <dl>
+          <div><dt>显示名称</dt><dd>{{ profile.name }}</dd></div><div><dt>时区</dt><dd>{{ profile.tz }}</dd></div>
+          <div><dt>注册时间</dt><dd>{{ profile.created_at[:16] ~ ' UTC' if profile.created_at else '暂无记录' }}</dd></div>
+          <div><dt>最近登录</dt><dd>{{ (profile.last_login_at[:16] ~ ' UTC') if profile.last_login_at else '暂无记录' }}</dd></div>
+        </dl>
+        {% if profile.id not in allowed %}
+        {% if profile.disabled %}
+        <form method="post" action="/admin/?view=users&amp;uid={{ profile.id }}">{{ hidden('enable', profile.id) }}<button class="secondary" type="submit">启用账号</button></form>
+        {% else %}
+        <details><summary>停用账号</summary>
+          <p class="muted small">此账号的所有会话将退出，重新启用后可再次登录。</p>
+          <form method="post" action="/admin/?view=users&amp;uid={{ profile.id }}">{{ hidden('disable', profile.id) }}<button class="destructive" type="submit">确认停用</button></form>
+        </details>
+        {% endif %}
+        {% endif %}
+      </section>
+      <form class="panel" method="post" action="/admin/?view=users&amp;uid={{ profile.id }}">
+        {{ hidden('user_policy', profile.id) }}
+        <div class="panel-heading"><h2>账号 AI 额度</h2></div>
+        <p class="muted small">留空沿用默认额度，填 0 暂停该账号的对应渠道。</p>
+        {% for key, title in [('web','网页每日上限'), ('desktop','macOS 服务器每日上限')] %}
+        {% set default = policies[key].per_user %}
+        <label>{{ title }} <input name="{{ key }}_limit" type="number" min="0" max="{{ max_per_user }}" step="1" value="{{ overrides.get(key, '') }}" placeholder="{{ default if default is not none else '不限量' }}"></label>
+        {% endfor %}
+        <button type="submit">保存账号额度</button>
+      </form>
+    </div>
+    <div class="cards four">
+      {% for title, value in [('目标', profile.goals), ('习惯', profile.habits), ('自行安排的日程', profile.events), ('有效日历连接', profile.calendars)] %}
+      <div class="stat"><span>{{ title }}</span><strong>{{ value }}</strong></div>
+      {% endfor %}
+    </div>
+    <section class="panel"><div class="panel-heading"><h2>近七天 AI 请求</h2></div>{{ chart(usage) }}</section>
+    {% elif user_id is none %}
+    <section class="panel">
+      <form class="toolbar" method="get" action="/admin/">
+        <input type="hidden" name="view" value="users">
+        <label>搜索 <input name="q" type="search" placeholder="账号、邮箱、姓名或编号" maxlength="128" value="{{ search }}"></label>
+        <label>状态 <select name="state"><option value="">全部</option><option value="active"{% if state == 'active' %} selected{% endif %}>正常</option><option value="disabled"{% if state == 'disabled' %} selected{% endif %}>已停用</option></select></label>
+        <button type="submit">筛选</button>
+      </form>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">注册日期</th><th scope="col">最近登录</th><th scope="col">网页今日</th><th scope="col">macOS 今日</th></tr></thead>
+          <tbody>
+          {% for row in users %}
+            <tr><th scope="row"><a href="/admin/?view=users&amp;uid={{ row.id }}">{{ row.username }}</a><small>{{ row.email or '未绑定邮箱' }}</small></th>
+              <td><span class="badge{{ ' paused' if row.disabled else '' }}">{{ '已停用' if row.disabled else '正常' }}</span></td>
+              <td>{{ row.created_at[:10] if row.created_at else '—' }}</td><td>{{ row.last_login_at[:10] if row.last_login_at else '—' }}</td>
+              <td>{{ row.web }}</td><td>{{ row.desktop }}</td></tr>
+          {% else %}<tr><td colspan="6">没有匹配的账号。</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="pagination"><span>{{ count }} 个账号 · 第 {{ page }} / {{ pages }} 页</span><nav aria-label="用户列表分页">
+        {% if page > 1 %}<a href="/admin/?view=users&amp;q={{ search|urlencode }}&amp;state={{ state }}&amp;page={{ page - 1 }}">上一页</a>{% endif %}
+        {% if page < pages %}<a href="/admin/?view=users&amp;q={{ search|urlencode }}&amp;state={{ state }}&amp;page={{ page + 1 }}">下一页</a>{% endif %}
+      </nav></div>
+    </section>
+    {% endif %}
+    </div>
+  </main>
+</body>
+</html>

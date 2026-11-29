@@ -23,6 +23,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(80), default="demo")
     tz: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     goals: Mapped[list["Goal"]] = relationship(back_populates="user")
 
