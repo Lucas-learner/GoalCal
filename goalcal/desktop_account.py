@@ -22,6 +22,7 @@ class Account:
     token: str = ""
     mode: str = "personal"
     can_manage: bool = False
+    email: str | None = None
 
 
 class HostedError(RuntimeError):
@@ -58,12 +59,14 @@ def _call(action, *, body=None, token="", timeout=6):
         raise HostedError("offline") from None
     if response.status_code == 401:
         raise HostedError("credentials_rejected" if action == "login" else "session_expired")
-    if response.status_code == 429:
+    if response.status_code == 429 and action != "status":
         raise HostedError("quota_exhausted")
     try:
         data = response.json()
         if response.is_success and isinstance(data, dict):
             return data
+        if response.status_code == 429 and action == "status" and data.get("error", {}).get("code") == "quota_exhausted":
+            return {**data, "available": False, "quota_exhausted": True}
         if response.status_code == 422 and data.get("error", {}).get("code") == "output_truncated":
             raise HostedError("output_truncated")
     except (ValueError, AttributeError):
@@ -73,9 +76,17 @@ def _call(action, *, body=None, token="", timeout=6):
 
 def _public(account: Account, status: str):
     result = {"username": account.username, "mode": account.mode, "status": status}
+    if account.email and status != "session_expired":
+        result["email"] = account.email
     if account.can_manage and status != "session_expired":
         result["can_manage"] = True
     return result
+
+
+def _with_profile(account: Account, payload: dict) -> Account:
+    email = payload.get("email", account.email)
+    return replace(account, email=email if isinstance(email, str) else None,
+                   can_manage=payload.get("can_manage") is True)
 
 
 def sign_in(username: str, password: str):
@@ -85,7 +96,7 @@ def sign_in(username: str, password: str):
     with _lock:
         # Keep a user's chosen personal provider if they already set it up.
         mode = "personal" if read_model().api_key else "managed"
-        account = Account(payload["username"], payload["token"], mode, payload.get("can_manage") is True)
+        account = _with_profile(Account(payload["username"], payload["token"], mode), payload)
         write_credentials(_FILE, vars(account))
         complete_model_setup()
     return _public(account, "available" if payload.get("available") else "unavailable")
@@ -115,6 +126,7 @@ def set_mode(mode: str):
 
 
 def status():
+    global _failure
     account = read_account()
     if not account.token:
         return _public(account, "signed_out")
@@ -122,10 +134,21 @@ def status():
         payload = _call("status", token=account.token, timeout=4)
     except HostedError as exc:
         return _public(account, exc.code)
-    with _lock:
-        token, last, retry_after = _failure
-    account = replace(account, can_manage=payload.get("can_manage") is True)
     online = "available" if payload.get("available") else "unavailable"
+    if payload.get("quota_exhausted"):
+        online = "quota_exhausted"
+    with _lock:
+        current = Account(**read_credentials(_FILE))
+        if current.token != account.token:
+            return _public(current, "unavailable" if current.token else "signed_out")
+        updated = _with_profile(current, payload)
+        if current != updated:
+            write_credentials(_FILE, vars(updated))
+        account = replace(account, can_manage=updated.can_manage, email=updated.email)
+        token, last, retry_after = _failure
+        if online == "available" and token == account.token and last == "quota_exhausted":
+            _failure = ("", "", 0)
+            return _public(account, online)
     if online == "available" and token == account.token and retry_after > monotonic():
         online = last
     return _public(account, online)

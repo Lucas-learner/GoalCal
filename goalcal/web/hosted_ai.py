@@ -31,8 +31,18 @@ def _enabled():
     return settings.llm_ready and os.environ.get("GOALCAL_DESKTOP_AI_ENABLED") == "1"
 
 
-def _quota_error():
-    return error("quota_exhausted", "Hosted AI daily limit reached", 429)
+def _quota_error(profile=None):
+    return response({
+        **(profile or {}),
+        "error": {"code": "quota_exhausted", "message": "Hosted AI daily limit reached"},
+    }, status=429)
+
+
+async def _account_profile(principal):
+    profile = {"email": principal.email}
+    if await run_in_threadpool(can_manage, principal.user_id):
+        profile["can_manage"] = True
+    return profile
 
 
 async def _input(request, schema, limit):
@@ -60,9 +70,8 @@ async def endpoint(request: Request):
             fields = await _input(request, DesktopSignIn, 4096)
             token = await run_in_threadpool(auth.login, fields.username, fields.password, desktop=True)
             principal = await run_in_threadpool(auth.authenticate, auth.desktop_session_token(token))
-            result = {"token": token, "username": principal.username, "available": _enabled()}
-            if await run_in_threadpool(can_manage, principal.user_id):
-                result["can_manage"] = True
+            result = {"token": token, "username": principal.username, "available": _enabled(),
+                      **(await _account_profile(principal))}
             return response(result)
 
         match = _TOKEN.fullmatch(request.headers.get("authorization", ""))
@@ -73,12 +82,10 @@ async def endpoint(request: Request):
         if action == "status" and request.method == "GET":
             await run_in_threadpool(auth.renew_session_if_needed, token, expires=expires)
             available = _enabled()
+            profile = await _account_profile(principal)
             if available and not await run_in_threadpool(desktop_quota, principal.user_id):
-                return _quota_error()
-            result = {"available": available}
-            if await run_in_threadpool(can_manage, principal.user_id):
-                result["can_manage"] = True
-            return response(result)
+                return _quota_error({"available": False, **profile})
+            return response({"available": available, **profile})
         if action == "logout" and request.method == "POST":
             await run_in_threadpool(auth.logout, token)
             return response({"ok": True})

@@ -21,6 +21,7 @@ export type DesktopAIMode = 'managed' | 'personal';
 
 export interface DesktopAccount {
   username: string;
+  email?: string | null;
   mode: DesktopAIMode;
   status: 'available' | 'signed_out' | 'offline' | 'unavailable' | 'session_expired' | 'quota_exhausted';
   can_manage?: boolean;

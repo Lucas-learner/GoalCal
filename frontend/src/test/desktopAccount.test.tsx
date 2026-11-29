@@ -66,4 +66,29 @@ describe('Desktop settings sections', () => {
     expect(screen.getByLabelText('用户名或邮箱')).toBeInTheDocument();
     expect(screen.queryByLabelText('API Key')).toBeNull();
   });
+
+  it('displays the signed-in account email in General settings', async () => {
+    vi.spyOn(api, 'getDesktopAccount').mockResolvedValue({
+      username: 'alice',
+      email: 'alice@example.test',
+      mode: 'managed',
+      status: 'available',
+    });
+    vi.spyOn(api, 'getDesktopModel').mockResolvedValue({ configured: false, base_url: '', model: '' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <I18nProvider>
+            <AppStateProvider>
+              <SettingsPage user={{ id: 1, name: 'local', timezone: 'UTC', desktop: true }} />
+            </AppStateProvider>
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+    expect(screen.getByText('alice@example.test')).toBeInTheDocument();
+  });
 });

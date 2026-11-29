@@ -40,6 +40,7 @@ class Principal:
     user_id: int
     username: str
     tz: str
+    email: str | None = None
 
 
 def digest(value):
@@ -222,7 +223,7 @@ def authenticate_session(token) -> tuple[Principal, float]:
         ).fetchone()
     if row is None:
         raise AuthError('登录已失效，请重新登录')
-    return Principal(row['id'], row['username'], row['tz']), float(row['session_expires'])
+    return Principal(row['id'], row['username'], row['tz'], row['email']), float(row['session_expires'])
 
 
 def authenticate(token):

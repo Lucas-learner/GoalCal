@@ -21,7 +21,7 @@ def isolated(monkeypatch, tmp_path):
     for module in (config, db, storage):
         monkeypatch.setattr(module, "settings", replace(module.settings, db_url=url))
     db.init_db()
-    user_id = auth.create_user("desktop_user", "test-password", admin=True)
+    user_id = auth.create_user("desktop_user", "test-password", admin=True, email="desktop@example.test")
     return user_id
 
 
@@ -88,15 +88,21 @@ def test_hosted_ai_token_boundary_and_quota(monkeypatch, isolated):
         assert service.post(path + "login", json=body, headers={"Origin": "https://other.test"}).status_code == 403
         login = service.post(path + "login", json=body)
         assert login.status_code == 200 and login.json()["available"]
+        assert login.json()["email"] == "desktop@example.test"
         wire_token = login.json()["token"]
         headers = {"Authorization": f"Bearer {wire_token}"}
         assert service.get("/api/v1/me", cookies={"goalcal_session": wire_token}).status_code == 401
-        assert service.get(path + "status", headers=headers).json()["available"]
+        status = service.get(path + "status", headers=headers)
+        assert status.json()["available"] and status.json()["email"] == "desktop@example.test"
         prompt = {"system": "system", "user": "example", "json_mode": True, "max_tokens": 1024}
         assert service.post(path + "complete", json={**prompt, "model": "other"}, headers=headers).status_code == 422
         assert service.post(path + "complete", json=prompt, headers=headers).json() == {"content": '{"ok":true}'}
         assert service.post(path + "complete", json=prompt, headers=headers).status_code == 429
-        assert service.get(path + "status", headers=headers).status_code == 429
+        exhausted = service.get(path + "status", headers=headers)
+        assert exhausted.status_code == 429
+        assert exhausted.json()["available"] is False
+        assert exhausted.json()["email"] == "desktop@example.test"
+        assert exhausted.json()["error"]["code"] == "quota_exhausted"
         assert called == [("system", "example", 1024)]
         assert service.post(path + "logout", headers=headers, json={}).status_code == 200
         assert service.get(path + "status", headers=headers).status_code == 401
@@ -117,8 +123,8 @@ def test_desktop_ai_switch_and_outage(monkeypatch, isolated):
         if not online:
             raise desktop_account.HostedError("offline")
         return {
-            "login": {"username": "desktop_user", "token": "remote-account-token", "available": True},
-            "status": {"available": True},
+            "login": {"username": "desktop_user", "email": "desktop@example.test", "token": "remote-account-token", "available": True},
+            "status": {"available": True, "email": "desktop@example.test"},
             "complete": {"content": "managed reply"},
             "logout": {"ok": True},
         }[action]
@@ -136,7 +142,8 @@ def test_desktop_ai_switch_and_outage(monkeypatch, isolated):
         path = "/api/v1/desktop/account"
         headers = {"Origin": origin, "Idempotency-Key": "desktop-test-id"}
         login = desktop_view.post(path, json={"username": "desktop_user", "password": "test-password"}, headers=headers)
-        assert login.json() == {"username": "desktop_user", "mode": "managed", "status": "available"}
+        assert login.json() == {"username": "desktop_user", "email": "desktop@example.test", "mode": "managed", "status": "available"}
+        assert desktop_view.get(path).json() == {"username": "desktop_user", "email": "desktop@example.test", "mode": "managed", "status": "available"}
         assert not desktop_view.get("/api/v1/me").json()["desktop_setup_required"]
         assert LLMClient().complete_text("system", "example") == "managed reply"
         online = False

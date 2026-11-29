@@ -95,6 +95,10 @@ export function DesktopAccountSettings({ onComplete }: { onComplete?: () => void
               <div className="setting-name">{t('已登录账号', 'Signed-in account')}</div>
               <strong className="setting-control desktop-account-name">{account.username}</strong>
             </div>
+            <div className="setting-row">
+              <div className="setting-name">{t('邮箱', 'Email')}</div>
+              <div className="setting-control desktop-account-name">{account.email || t('未绑定', 'Not set')}</div>
+            </div>
           </div>
           <div className="settings-account-actions">
             {account.can_manage ? (
