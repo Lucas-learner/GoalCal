@@ -52,12 +52,13 @@ export function useHabitLabels() {
   };
 }
 
-type Props = ({ occurrence: HabitOccurrence; week?: never } | { occurrence?: never; week: HabitProgress }) & {
+type Props = ({ occurrence: HabitOccurrence; week?: never; isOffer?: boolean } |
+  { occurrence?: never; week: HabitProgress; isOffer?: never }) & {
   onClose: () => void;
   startInEditor?: boolean;
 };
 
-export function HabitOccurrenceDialog({ occurrence, week, onClose, startInEditor }: Props) {
+export function HabitOccurrenceDialog({ occurrence, week, isOffer, onClose, startInEditor }: Props) {
   const { lang, t } = useI18n();
   const labels = useHabitLabels();
   const id = useId();
@@ -295,10 +296,10 @@ export function HabitOccurrenceDialog({ occurrence, week, onClose, startInEditor
               {start && <button className="btn" type="button" disabled={operation.isPending} onClick={() => act('schedule')}>
                 {t('取消排期', 'Cancel schedule')}
               </button>}
-              <button className="btn" type="button" disabled={operation.isPending} onClick={() => act('skip')}>
+              {!isOffer && <button className="btn" type="button" disabled={operation.isPending} onClick={() => act('skip')}>
                 {t('跳过本次', 'Skip this session')}
-              </button>
-              {occurrence?.mode === 'weekly' && !start && (
+              </button>}
+              {!isOffer && occurrence?.mode === 'weekly' && !start && (
                 <button className="btn" type="button" disabled={operation.isPending} onClick={() => act('cancel')}>
                   {t('取消这次安排', 'Cancel session')}
                 </button>

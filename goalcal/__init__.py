@@ -7,4 +7,4 @@
     ui/       旧 Streamlit 兼容回归，不是生产入口
 """
 
-__version__ = "0.1.6"
+__version__ = "0.1.7"

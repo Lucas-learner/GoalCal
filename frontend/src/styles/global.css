@@ -1572,8 +1572,7 @@ h1 {
 }
 
 .habit-days,
-.habit-log-form,
-.habit-week-offer {
+.habit-log-form {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1623,10 +1622,6 @@ h1 {
 
 .habit-week-caption {
   margin: 4px 0;
-}
-
-.habit-week > .btn {
-  margin-top: 8px;
 }
 
 .habit-week-days {
@@ -1709,15 +1704,6 @@ button.habit-day {
   display: block;
 }
 
-.habit-offer-name {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  flex: 1;
-}
-
-.habit-week-offer,
 .habit-subhead {
   padding: 8px;
 }

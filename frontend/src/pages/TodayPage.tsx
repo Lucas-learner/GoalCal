@@ -6,7 +6,7 @@ import { invalidateAfterWrite, queryKeys } from '../api/queryKeys';
 import type { CalendarEvent, HabitOccurrence, HabitProgress, TodayNext } from '../api/types';
 import { EventDialog } from '../components/EventDialog';
 import { HabitOccurrenceDialog, useHabitAction, useHabitLabels } from '../components/HabitOccurrenceDialog';
-import { RepeatIcon, SparkleIcon } from '../components/Icons';
+import { SparkleIcon } from '../components/Icons';
 import { EmptyState, ErrorBanner, SkeletonCard } from '../components/StateFeedback';
 import {
   durationMinutes,
@@ -36,7 +36,6 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [selectedHabit, setSelectedHabit] = useState<HabitOccurrence | null>(null);
   const [editingHabitTime, setEditingHabitTime] = useState(false);
-  const [selectedWeek, setSelectedWeek] = useState<HabitProgress | null>(null);
   const habitAction = useHabitAction();
   const habitLabels = useHabitLabels();
   const completeHabit = (item: HabitOccurrence) => void habitAction.run({ id: item.habit_id,
@@ -151,7 +150,8 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
   const habitItems = data?.habits?.items ?? [];
   const datedHabits = habitItems.filter((item) => !item.start && item.status === 'pending');
   const doneHabits = habitItems.filter((item) => !item.start && item.status === 'done');
-  const habitWeeks = data?.habits?.weeks ?? [];
+  const weeklyOffers = (data?.habits?.weeks ?? []).flatMap((week) => week.offer ? [{ week, item: week.offer }] : []);
+  const selectedOffer = weeklyOffers.find(({ item }) => item.id === selectedHabit?.id);
   const habitNext = data?.habit_next;
   const execution = data?.execution && data.execution.status === 'running' ? data.execution : null;
   const waitingCheckin = execution
@@ -166,14 +166,18 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
     checkinRecoveryAction.actionError ??
     habitAction.actionError;
 
-  const habitRow = (item: HabitOccurrence) => (
+  const habitRow = (item: HabitOccurrence, week?: HabitProgress) => (
     <div className="habit-timeline-item" key={item.id}>
       <button type="button" className={`event-row goal${item.id === habitNext?.id ? ' current' : ''}${item.status === 'done' ? ' resolved' : ''}`}
         onClick={() => setSelectedHabit(item)}>
         <span className="event-time">{item.start ? formatTimeHHmm(item.start, tz) : t('待排', 'Unscheduled')}</span>
         <span className="event-main">
           <span className="event-name">{item.title}</span>
-          <span className="event-sub">{habitLabels.habit}{item.reason ? ` · ${habitLabels.reason(item.reason)}` : ''}</span>
+          <span className="event-sub">
+            {habitLabels.habit}
+            {week && t(` · 本周 ${week.done}/${week.target} 次`, ` · This week ${week.done}/${week.target}`)}
+            {item.reason && ` · ${habitLabels.reason(item.reason)}`}
+          </span>
         </span>
         <span className="event-right">
           {item.status !== 'pending' ? <span className="chip">{habitLabels.status[item.status]}</span> : null}
@@ -454,7 +458,7 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
                 </div>
               </section>
             );
-          })() : !(habitItems.some((item) => item.status !== 'skipped') || habitWeeks.length) ? (
+          })() : !(habitItems.some((item) => item.status !== 'skipped') || weeklyOffers.length) ? (
             <div style={{ marginTop: 29 }}>
               <EmptyState
                 title={t('今天还没有待推进步骤', 'Nothing pending for today')}
@@ -541,7 +545,7 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
             </Link>
           </div>
 
-          {visibleEvents.length === 0 && datedHabits.length === 0 && doneHabits.length === 0 && habitWeeks.length === 0 ? (
+          {visibleEvents.length === 0 && datedHabits.length === 0 && doneHabits.length === 0 && weeklyOffers.length === 0 ? (
             <EmptyState
               title={t('今天还没有日程安排', 'No events scheduled today')}
               copy={t('你可以在日历中添加固定日程，或为待办步骤寻找合适时间。', 'Add fixed events on the calendar or schedule a goal step.')}
@@ -588,21 +592,13 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
                   </button>
                 );
               })}
-              {datedHabits.length > 0 && <div className="section-label habit-subhead">{t('待安排', 'Unscheduled')}</div>}
-              {datedHabits.map(habitRow)}
-              {habitWeeks.map((week) => week.offer && (
-                <div className="habit-timeline-item habit-week-offer" key={week.habit_id}>
-                  <div className="habit-offer-name"><RepeatIcon /> <strong>{week.title}</strong>
-                    <span className="muted">{t(`本周 ${week.done}/${week.target} 次`, `This week ${week.done}/${week.target}`)}</span></div>
-                  <button type="button" className="btn small" disabled={habitAction.isPending}
-                    onClick={() => completeHabit(week.offer!)}>{t('完成今天', 'Complete today')}</button>
-                  <button type="button" className="btn small" onClick={() => setSelectedWeek(week)}>
-                    {t('安排一次', 'Schedule a session')}
-                  </button>
-                </div>
-              ))}
+              {(datedHabits.length > 0 || weeklyOffers.length > 0) && (
+                <div className="section-label habit-subhead">{t('待安排', 'Unscheduled')}</div>
+              )}
+              {datedHabits.map((item) => habitRow(item))}
+              {weeklyOffers.map(({ item, week }) => habitRow(item, week))}
               {doneHabits.length > 0 && <div className="section-label habit-subhead">{t('已完成', 'Completed')}</div>}
-              {doneHabits.map(habitRow)}
+              {doneHabits.map((item) => habitRow(item))}
             </section>
           )}
         </>
@@ -621,10 +617,10 @@ export function TodayPage({ fallbackTimezone }: { fallbackTimezone: string }) {
         ) : null;
       })()}
       {selectedHabit && <HabitOccurrenceDialog
-        occurrence={habitItems.find((item) => item.id === selectedHabit.id) ?? selectedHabit}
+        occurrence={habitItems.find((item) => item.id === selectedHabit.id) ?? selectedOffer?.item ?? selectedHabit}
+        isOffer={Boolean(selectedOffer)}
         startInEditor={editingHabitTime}
         onClose={() => { setSelectedHabit(null); setEditingHabitTime(false); }} />}
-      {selectedWeek && <HabitOccurrenceDialog week={selectedWeek} onClose={() => setSelectedWeek(null)} />}
     </div>
   );
 }

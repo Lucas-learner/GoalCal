@@ -28,7 +28,7 @@ test('habits have a mobile entry and keep Today, Calendar and history in sync', 
   await expect(page.getByRole('heading', { name: '本周节奏' })).toBeVisible();
   await expect(page.locator('.habit-week-days [aria-current="date"]')).toContainText('待完成');
   await expect(page.locator('.habit-next')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '安排时间', exact: true })).toBeVisible();
+  await expect(page.locator('.habit-section-heading').getByRole('button', { name: '安排时间', exact: true })).toBeVisible();
   await expect(page.getByText('习惯记录与补记')).toHaveCount(0);
   await expect(page.getByRole('link', { name: '← 返回习惯列表', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -88,9 +88,35 @@ test('the habit assistant opens a prefilled draft for a weekly routine', async (
   await form.getByRole('button', { name: '预览安排' }).click();
   await form.getByRole('button', { name: '保存习惯' }).click();
   await expect(page.getByRole('heading', { name: '跑步', exact: true })).toBeVisible();
-  await expect(page.getByText('已完成 0 / 3 次 · 还差 3 次')).toBeVisible();
-  await page.getByRole('button', { name: '完成今天', exact: true }).click();
-  await expect(page.getByText('已完成 1 / 3 次 · 还差 2 次')).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/habits\/\d+$/);
+  const detailUrl = page.url();
+  await expect(page.getByText('已完成 0 / 3 次', { exact: true })).toBeVisible();
+  await expect(page.locator('.habit-week-days .habit-day')).toHaveCount(7);
+  const weekHeader = page.locator('.habit-section-heading');
+  await expect(weekHeader.getByRole('button')).toHaveText(['安排时间', '完成今天']);
+  await weekHeader.getByRole('button', { name: '安排时间', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '跑步' }).getByRole('button', { name: '推荐空档' })).toBeVisible();
+
+  await page.goto('/app/today');
+  const timeline = page.getByRole('region', { name: '今日时间线' });
+  const row = timeline.locator('.habit-timeline-item .event-row').filter({ hasText: '跑步' });
+  await expect(timeline.getByText('待安排', { exact: true })).toBeVisible();
+  await expect(row).toContainText('本周 0/3 次');
+  await expect(row).toContainText('30 分钟');
+  await row.click();
+  const session = page.getByRole('dialog', { name: '跑步' });
+  await expect(session.getByRole('button', { name: '完成', exact: true })).toBeVisible();
+  await session.getByRole('button', { name: '安排时间', exact: true }).click();
+  await session.getByRole('button', { name: '自定义时间 →' }).click();
+  await session.getByRole('button', { name: '保存安排' }).click();
+  await expect(session).toHaveCount(0);
+  await row.click();
+  await session.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(row).toContainText('已完成');
+
+  await page.goto(detailUrl);
+  await expect(page.getByText('已完成 1 / 3 次', { exact: true })).toBeVisible();
+  await expect(page.locator('.habit-week-days [aria-current="date"]')).toContainText('已完成');
 });
 
 test('Calendar creates a timed habit and edits only the selected session', async ({ page }) => {

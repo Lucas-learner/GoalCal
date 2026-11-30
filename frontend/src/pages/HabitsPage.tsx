@@ -83,8 +83,8 @@ function HabitDetails({ habit, hasExplicitSelection }: { habit: HabitDetail; has
   const today = weekItems.find((item) => item.date === habit.today && item.status === 'pending') ?? current?.offer;
   const flexible = current?.mode === 'weekly';
   const canCompleteToday = today?.can_record && today.status === 'pending';
-  const canScheduleToday = Boolean(!flexible && today && today.status === 'pending' && today.date >= habit.today);
-  const remaining = current ? Math.max(0, current.target - current.done) : 0;
+  const scheduleToday = !flexible && today?.status === 'pending' && today.date >= habit.today ? today : null;
+  const scheduleWeek = flexible && current.schedule_from && current.done < current.target ? current : null;
   const showNextOutsideWeek = Boolean(next && (!current || next.date > current.end));
   const laterScheduled = habit.scheduled.filter((item) => item.date !== next?.date && (!current || item.date > current.end));
   const renderItems = (items: HabitOccurrence[]) => items.map((item) => (
@@ -132,13 +132,19 @@ function HabitDetails({ habit, hasExplicitSelection }: { habit: HabitDetail; has
             <h3>{t('本周节奏', 'This week')}</h3>
             <p className="muted habit-week-caption">
               {t(`已完成 ${current.done} / ${current.target} 次`, `${current.done} of ${current.target} sessions completed`)}
-              {flexible && (remaining > 0 ? t(` · 还差 ${remaining} 次`, ` · ${remaining} to go`) : t(' · 已达标', ' · Target met'))}
             </p>
           </div>
-          {(canScheduleToday || canCompleteToday) && <div className="habit-detail-actions">
-            {canScheduleToday && today && <button type="button" className="btn small" disabled={occurrenceAction.isPending}
-              onClick={() => { setEditingTime(true); setSelectedItem(today); }}>
-              {today.start ? t('调整时间', 'Reschedule') : t('安排时间', 'Schedule')}
+          {(scheduleToday || scheduleWeek || canCompleteToday) && <div className="habit-detail-actions">
+            {(scheduleToday || scheduleWeek) && <button type="button" className="btn small" disabled={occurrenceAction.isPending}
+              onClick={() => {
+                if (scheduleToday) {
+                  setEditingTime(true);
+                  setSelectedItem(scheduleToday);
+                } else {
+                  setSelectedWeek(scheduleWeek);
+                }
+              }}>
+              {scheduleToday?.start ? t('调整时间', 'Reschedule') : t('安排时间', 'Schedule')}
             </button>}
             {canCompleteToday && today && <button type="button" className="btn primary small" disabled={occurrenceAction.isPending}
               onClick={() => void occurrenceAction.run({ id: habit.id, body: { date: today.date, version: today.version, action: 'done' } })}>
@@ -146,12 +152,9 @@ function HabitDetails({ habit, hasExplicitSelection }: { habit: HabitDetail; has
             </button>}
           </div>}
         </div>
-        {flexible ? (
-          weekItems.length > 0 ? <div>{renderItems(weekItems)}</div>
-            : <p className="muted habit-week-caption">{t('本周还没有安排或记录。', 'No sessions planned or logged this week yet.')}</p>
-        ) : <div className="habit-week-days">
+        <div className="habit-week-days">
           {weekdays.map((day, index) => {
-            const date = DateTime.fromISO(current.week).plus({ days: index });
+            const date = DateTime.fromISO(current.week, { zone: habit.timezone }).plus({ days: index });
             const dateKey = date.toISODate();
             const item = weekItems.find((entry) => entry.date === dateKey);
             const isToday = dateKey === habit.today;
@@ -168,10 +171,7 @@ function HabitDetails({ habit, hasExplicitSelection }: { habit: HabitDetail; has
               </button>
             ) : <div key={day} className="habit-day" aria-current={isToday ? 'date' : undefined}>{contents}</div>;
           })}
-        </div>}
-        {flexible && remaining > 0 && current.schedule_from && <button type="button" className="btn small" onClick={() => setSelectedWeek(current)}>
-          {t('安排一次', 'Schedule a session')}
-        </button>}
+        </div>
       </section>}
       {showNextOutsideWeek && next && <div className="habit-next">
         <div>
