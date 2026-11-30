@@ -96,7 +96,7 @@ export function CalendarPage({ timezone }: { timezone: string }) {
   const { openAssistant, openProposalModal, recordMutationResult } = useAppState();
   const { lang, t } = useI18n();
   const calendarRef = useRef<FullCalendar | null>(null);
-  const backlogRef = useRef<HTMLElement | null>(null);
+  const [backlogEl, setBacklogEl] = useState<HTMLElement | null>(null);
 
   const deepDateParam = searchParams.get('date');
   const deepEventParam = searchParams.get('event');
@@ -234,6 +234,10 @@ export function CalendarPage({ timezone }: { timezone: string }) {
     return weeks.sort((a, b) => a.week.localeCompare(b.week) || a.habit_id - b.habit_id);
   }, [activeHabits]);
   const backlogCount = backlogHabits.length + backlogHabitWeeks.length;
+  const backlogHabitCards = new Map<string, HabitOccurrence | HabitProgress>([
+    ...backlogHabits.map((item) => [item.id, item] as const),
+    ...backlogHabitWeeks.map((week) => [`week:${week.habit_id}:${week.week}`, week] as const),
+  ]);
 
   const moveFn = useCallback(
     async (
@@ -363,10 +367,9 @@ export function CalendarPage({ timezone }: { timezone: string }) {
   }, []);
 
   useEffect(() => {
-    const containerEl = backlogRef.current;
-    if (!enableDrag || !containerEl) return;
-    const draggable = new Draggable(containerEl, {
-      itemSelector: '.backlog-item',
+    if (!enableDrag || !backlogEl) return;
+    const draggable = new Draggable(backlogEl, {
+      itemSelector: '.backlog-item:not(.no-drag)',
       minDistance: 5,
       eventData: (el) => {
         const estMin = Math.max(5, Number(el.dataset.estMin) || 30);
@@ -385,7 +388,7 @@ export function CalendarPage({ timezone }: { timezone: string }) {
       },
     });
     return () => draggable.destroy();
-  }, [enableDrag, t]);
+  }, [backlogEl, enableDrag, t]);
 
   const syncedSources = useMemo(() => {
     const map = new Map<number, { id: number; name: string }>();
@@ -609,13 +612,19 @@ export function CalendarPage({ timezone }: { timezone: string }) {
       backlogHabitId?: string;
     };
     if (props.backlogHabitId) {
-      const item = backlogHabits.find((habit) => habit.id === props.backlogHabitId);
+      const item = backlogHabitCards.get(props.backlogHabitId);
       const start = calendarStrToUtcIso(info.event.startStr, timezone);
       const targetDate = start && item ? DateTime.fromISO(start).setZone(item.timezone).toISODate() : null;
       info.revert();
       if (item && start && targetDate) {
-        const body: HabitActionBody = { action: 'schedule', date: item.date, version: item.version,
-          target_date: targetDate, start };
+        const body: HabitActionBody = {
+          action: 'schedule',
+          target_date: targetDate,
+          start,
+          ...('date' in item
+            ? { date: item.date, version: item.version }
+            : { date: targetDate, habit_version: item.version }),
+        };
         void habitAction.run({ id: item.habit_id, body });
       }
       return;
@@ -732,27 +741,38 @@ export function CalendarPage({ timezone }: { timezone: string }) {
           </div>
         ))
       )}
-      {backlogHabits.map((item) => (
-        <div key={item.id} className={`backlog-item${enableDrag ? '' : ' no-drag'}`}
-          data-habit-id={item.id} data-est-min={item.est_min} data-title={item.title}>
-          <div className="backlog-item-title">{item.title}</div>
-          <div className="backlog-item-meta">{habitLabels.habit} · {item.date} · {item.est_min} {t('分钟', 'min')}</div>
-          {item.reason && <div className="backlog-item-meta">{habitLabels.reason(item.reason)}</div>}
-          <button type="button" className="btn small" onPointerDown={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()} onClick={() => setSelectedHabit({ item, edit: true })}>{t('找时间 →', 'Find time →')}</button>
-        </div>
-      ))}
-      {backlogHabitWeeks.map((week) => {
-        const currentMonday = DateTime.fromISO(week.today, { zone: week.timezone }).startOf('week').toISODate();
-        const weekLabel = week.week === currentMonday
-          ? t(`本周 ${week.done}/${week.target} 次`, `This week ${week.done}/${week.target}`)
-          : t(`${week.week.slice(5)} 周 ${week.done}/${week.target} 次`, `Week of ${week.week.slice(5)} · ${week.done}/${week.target}`);
+      {Array.from(backlogHabitCards, ([id, item]) => {
+        const occurrence = 'date' in item ? item : null;
+        const week = 'week' in item ? item : null;
+        const canSchedule = Boolean(occurrence || week?.schedule_from);
+        let dateLabel = occurrence?.date;
+        if (week) {
+          const currentMonday = DateTime.fromISO(week.today, { zone: week.timezone }).startOf('week').toISODate();
+          dateLabel = week.week === currentMonday
+            ? t(`本周 ${week.done}/${week.target} 次`, `This week ${week.done}/${week.target}`)
+            : t(`${week.week.slice(5)} 周 ${week.done}/${week.target} 次`, `Week of ${week.week.slice(5)} · ${week.done}/${week.target}`);
+        }
         return (
-          <div key={`${week.habit_id}:${week.week}`} className="habit-week-card">
-            <strong>{week.title}</strong>
-            <span className="backlog-item-meta">{weekLabel}</span>
-            {week.schedule_from && (
-              <button type="button" className="btn small" onClick={() => setSelectedWeek(week)}>{t('找时间 →', 'Find time →')}</button>
+          <div
+            key={id}
+            className={`backlog-item${enableDrag && canSchedule ? '' : ' no-drag'}`}
+            data-habit-id={id}
+            data-est-min={item.est_min}
+            data-title={item.title}
+          >
+            <div className="backlog-item-title">{item.title}</div>
+            <div className="backlog-item-meta">{habitLabels.habit} · {dateLabel} · {item.est_min} {t('分钟', 'min')}</div>
+            {occurrence?.reason && <div className="backlog-item-meta">{habitLabels.reason(occurrence.reason)}</div>}
+            {canSchedule && (
+              <button
+                type="button"
+                className="btn small"
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => occurrence ? setSelectedHabit({ item: occurrence, edit: true }) : setSelectedWeek(week)}
+              >
+                {t('找时间 →', 'Find time →')}
+              </button>
             )}
           </div>
         );
@@ -762,7 +782,7 @@ export function CalendarPage({ timezone }: { timezone: string }) {
 
   const backlogAside = (
     <aside
-      ref={backlogRef}
+      ref={setBacklogEl}
       className={`card-flat backlog${isMobile ? ' backlog-mobile' : ''}${isMobile && backlogSteps.length + backlogCount > 0 ? ' has-items' : ''}`}
       aria-label={t('尚未安排的事项', 'Unscheduled items')}
     >
@@ -1041,6 +1061,12 @@ export function CalendarPage({ timezone }: { timezone: string }) {
               eventClick={handleEventClick}
               eventDrop={handleEventChange}
               eventResize={handleEventChange}
+              eventAllow={(drop, event) => {
+                const item = backlogHabitCards.get(event?.extendedProps.backlogHabitId);
+                if (!item || !('week' in item)) return true;
+                const date = DateTime.fromJSDate(drop.start, { zone: item.timezone }).toISODate();
+                return Boolean(!drop.allDay && date && item.schedule_from && date >= item.schedule_from && date <= item.end);
+              }}
               eventReceive={handleEventReceive}
               eventContent={renderEventContent}
               eventDidMount={(info) => {

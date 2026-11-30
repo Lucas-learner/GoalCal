@@ -1188,7 +1188,7 @@ describe('GoalCal critical interactions', () => {
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
 
-    renderApp('/calendar');
+    renderApp('/calendar?date=2026-11-24');
     const eventTitle = await screen.findByText('IBA6104 数据挖掘');
     await user.click(eventTitle);
 
@@ -1412,7 +1412,7 @@ describe('GoalCal critical interactions', () => {
     goalsRender.unmount();
 
     // Calendar EventDialog shows 调整时间 instead of 换时间
-    renderApp('/calendar');
+    renderApp('/calendar?date=2026-11-24');
     await user.click(await screen.findByText('核对文案'));
     expect(await screen.findByRole('button', { name: '调整时间' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '换时间' })).not.toBeInTheDocument();

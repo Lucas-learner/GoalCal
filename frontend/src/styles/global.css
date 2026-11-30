@@ -1542,13 +1542,6 @@ h1 {
   gap: 6px;
 }
 
-.habit-week-card {
-  display: grid;
-  justify-items: start;
-  gap: 5px;
-  padding: 12px;
-}
-
 .habit-preview {
   padding: 14px;
 }

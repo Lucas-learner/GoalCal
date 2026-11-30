@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { DateTime } from 'luxon';
 
 test('habits have a mobile entry and keep Today, Calendar and history in sync', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 760 });
@@ -122,11 +123,59 @@ test('Calendar creates a timed habit and edits only the selected session', async
   const block = page.locator('.gc-ev-habit').filter({ hasText: title });
   await expect(block).toContainText('18:00');
   await block.click();
-  await dialog.getByRole('button', { name: '换时间', exact: true }).click();
+  await dialog.getByRole('button', { name: '调整时间', exact: true }).click();
   await dialog.getByRole('button', { name: '自定义时间 →', exact: true }).click();
   await dialog.getByLabel('开始时间（可选）').fill('19:00');
   await dialog.getByRole('button', { name: '保存安排' }).click();
   await expect(block).toContainText('19:00');
   await page.getByRole('button', { name: '下一天', exact: true }).click();
   await expect(block).toContainText('18:00');
+});
+
+test('Calendar schedules a weekly habit by dragging the unscheduled card', async ({ page }) => {
+  await page.goto('/_goalcal/login?next=/app/habits/new');
+  await page.getByRole('textbox', { name: '用户名或邮箱', exact: true }).fill('preview');
+  await page.getByRole('textbox', { name: '密码', exact: true }).fill('GoalCal-preview-2026!');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+
+  const today = await page.request.get('/api/v1/today');
+  expect(today.ok()).toBe(true);
+  const { date } = await today.json();
+  const week = DateTime.fromISO(date, { zone: 'Asia/Shanghai' }).startOf('week').plus({ weeks: 1 });
+  const tuesday = week.plus({ days: 1 }).toISODate()!;
+  const title = `每周游泳 ${Date.now()}`;
+
+  const form = page.locator('form.goal-form');
+  await form.getByLabel('名称', { exact: true }).fill(title);
+  await form.getByRole('button', { name: '每周几次', exact: true }).click();
+  await form.getByText('时间与关联目标', { exact: true }).click();
+  await form.getByLabel('开始日期').fill(week.toISODate()!);
+  await form.getByRole('button', { name: '预览安排' }).click();
+  await form.getByRole('button', { name: '保存习惯' }).click();
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+
+  await page.goto(`/app/calendar?date=${tuesday}`);
+  const card = page.locator('aside.backlog .backlog-item').filter({ hasText: title });
+  await expect(card).toContainText('0/3 次');
+  await card.getByRole('button', { name: '找时间 →' }).click();
+  await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const timeSlot = page.locator('.fc-timegrid-slot-lane[data-time="10:00:00"]');
+  await timeSlot.scrollIntoViewIfNeeded();
+  const column = page.locator(`.fc-timegrid-col[data-date="${tuesday}"]`);
+  const [source, day, slot] = await Promise.all([
+    card.getByText(title, { exact: true }).boundingBox(),
+    column.boundingBox(),
+    timeSlot.boundingBox(),
+  ]);
+  if (!source || !day || !slot) throw new Error('The habit card and Tuesday time slot must be visible');
+
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(day.x + day.width / 2, slot.y + slot.height / 2, { steps: 12 });
+  await page.mouse.up();
+
+  await expect(column.locator('.gc-ev-habit').filter({ hasText: title })).toContainText('10:00');
+  await expect(card).toBeVisible();
 });
