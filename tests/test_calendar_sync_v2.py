@@ -160,6 +160,94 @@ def test_delete_archived_item_with_synced_event(accounts, monkeypatch, kind, in_
     assert removed == [remote_uid]
 
 
+def test_undo_weekly_plan_during_caldav_batch(accounts, monkeypatch):
+    _, (user_id, _), (token, _) = accounts
+    with db.session_scope() as session:
+        for title in ("Train", "Study", "Write"):
+            goal_service.create_goal(session, user_id, title, step_defs=[{"title": title, "est_min": 30}])
+        connection = CalendarConnection(user_id=user_id, provider="caldav",
+                                        encrypted_secrets=crypto.encrypt_secrets({"password": "test"}))
+        session.add(connection)
+        session.flush()
+        session.add(CalendarSource(user_id=user_id, connection_id=connection.id, provider="caldav",
+                                   name="GoalCal", writable=True, is_goalcal_calendar=True))
+
+    response = api_request(token, "POST", "/weekly-plans", {"scope": "next_week"})
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    response = api_request(token, "POST", f"/weekly-plans/{plan['id']}/accept", {"version": plan["version"]})
+    assert response.status_code == 200, response.text
+    accepted = response.json()
+    event_ids = sorted(event["id"] for event in accepted["events"])
+    assert len(event_ids) == 3
+
+    upserts = []
+    remote_events = set()
+
+    def push_upsert(_url, _username, _password, payload):
+        event_id = payload["event_id"]
+        upserts.append(event_id)
+        if event_id == event_ids[1]:
+            undo = api_request(token, "POST", f"/operations/{accepted['operation_id']}/undo", {})
+            assert undo.status_code == 200, undo.text
+        remote_events.add(str(event_id))
+        return PushResult(str(event_id))
+
+    def push_delete(_url, _username, _password, remote_uid, _href):
+        remote_events.remove(remote_uid)
+
+    monkeypatch.setattr(CalDavAdapter, "push_upsert", push_upsert)
+    monkeypatch.setattr(CalDavAdapter, "push_delete", push_delete)
+    assert bidirectional_sync.process_outbox_once(batch_size=1) == 1
+    bidirectional_sync.process_outbox_once()
+    assert upserts == event_ids[:2]
+    assert bidirectional_sync.process_outbox_once() == 2
+    assert remote_events == set()
+    with db.session_scope() as session:
+        assert all(session.get(Event, event_id).status == "skipped" for event_id in event_ids)
+        assert session.scalars(select(EventSyncLink)).all() == []
+        assert {row.status for row in session.scalars(select(SyncOutbox))} == {"done"}
+
+
+def test_undo_cancellation_while_caldav_delete_is_in_flight(accounts, monkeypatch):
+    _, (user_id, _), (token, _) = accounts
+    with db.session_scope() as session:
+        connection = CalendarConnection(user_id=user_id, provider="caldav",
+                                        encrypted_secrets=crypto.encrypt_secrets({"password": "test"}))
+        session.add(connection)
+        session.flush()
+        session.add(CalendarSource(user_id=user_id, connection_id=connection.id, provider="caldav",
+                                   name="GoalCal", writable=True, is_goalcal_calendar=True))
+
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    created = api_request(token, "POST", "/calendar/events", {
+        "title": "Check notes", "start": start.isoformat(), "end": (start + timedelta(minutes=30)).isoformat(),
+    })
+    assert created.status_code == 200, created.text
+    event = created.json()["event"]
+    remote_events = set()
+
+    def push_upsert(_url, _username, _password, _payload):
+        remote_events.add("check-notes")
+        return PushResult("check-notes")
+
+    monkeypatch.setattr(CalDavAdapter, "push_upsert", push_upsert)
+    assert bidirectional_sync.process_outbox_once() == 1
+    cancelled = api_request(token, "POST", f"/events/{event['id']}/cancel", {"version": event["version"]})
+    assert cancelled.status_code == 200, cancelled.text
+
+    def push_delete(_url, _username, _password, remote_uid, _href):
+        undo = api_request(token, "POST", f"/operations/{cancelled.json()['operation_id']}/undo", {})
+        assert undo.status_code == 200, undo.text
+        remote_events.remove(remote_uid)
+
+    monkeypatch.setattr(CalDavAdapter, "push_delete", push_delete)
+    bidirectional_sync.process_outbox_once()
+    assert not remote_events
+    assert bidirectional_sync.process_outbox_once() == 1
+    assert remote_events == {"check-notes"}
+
+
 def test_crypto_roundtrip_and_production_key_file(tmp_path, monkeypatch):
     db_file = tmp_path / "prod" / "goalcal.db"
     db_file.parent.mkdir(parents=True)

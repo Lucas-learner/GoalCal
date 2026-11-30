@@ -203,15 +203,6 @@ def enqueue_event_sync(
                 EventSyncLink.event_id == event.id,
             )
         )
-        if (
-            not force
-            and resolved_action == "upsert"
-            and link is not None
-            and link.sync_state == "synced"
-            and link.last_synced_hash == payload.get("content_hash")
-        ):
-            continue
-
         existing_pending = session.scalar(
             select(SyncOutbox).where(
                 SyncOutbox.source_id == src.id,
@@ -219,6 +210,15 @@ def enqueue_event_sync(
                 SyncOutbox.status == "pending",
             )
         )
+        if (
+            not force
+            and resolved_action == "upsert"
+            and existing_pending is None
+            and link is not None
+            and link.sync_state == "synced"
+            and link.last_synced_hash == payload.get("content_hash")
+        ):
+            continue
         if resolved_action == "delete" and link is None and existing_pending is None:
             continue
         remote = link or existing_pending
@@ -856,31 +856,40 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
     now_aware = (now or now_utc()).astimezone(UTC) if (now and now.tzinfo) else (now or now_utc()).replace(tzinfo=UTC)
     now_naive = now_aware.replace(tzinfo=None)
 
-    jobs: list[dict] = []
-    session = db.new_session()
-    try:
-        rows = session.execute(
-            select(SyncOutbox, CalendarSource, CalendarConnection, User)
-            .join(CalendarSource, SyncOutbox.source_id == CalendarSource.id)
-            .join(CalendarConnection, CalendarSource.connection_id == CalendarConnection.id)
-            .join(User, SyncOutbox.user_id == User.id)
-            .where(
-                SyncOutbox.status == "pending",
-                SyncOutbox.next_attempt_at <= now_naive,
-                CalendarSource.enabled.is_(True),
-                CalendarSource.writable.is_(True),
-                CalendarConnection.status == "active",
-                User.disabled.is_(False),
-            )
+    due = (
+        select(SyncOutbox, CalendarSource, CalendarConnection)
+        .join(CalendarSource, SyncOutbox.source_id == CalendarSource.id)
+        .join(CalendarConnection, CalendarSource.connection_id == CalendarConnection.id)
+        .join(User, SyncOutbox.user_id == User.id)
+        .where(
+            SyncOutbox.status == "pending",
+            SyncOutbox.next_attempt_at <= now_naive,
+            CalendarSource.enabled.is_(True),
+            CalendarSource.writable.is_(True),
+            CalendarConnection.status == "active",
+            User.disabled.is_(False),
+        )
+    )
+    with db.new_session() as session:
+        job_ids = list(session.scalars(
+            due.with_only_columns(SyncOutbox.id)
             .order_by(SyncOutbox.next_attempt_at, SyncOutbox.id)
             .limit(batch_size)
-        ).all()
-        for item, src, conn, _user in rows:
+        ))
+
+    processed = 0
+    for job_id in job_ids:
+        # A calendar edit can supersede jobs while an earlier request in the batch runs.
+        with db.new_session() as session:
+            row = session.execute(due.where(SyncOutbox.id == job_id)).one_or_none()
+            if row is None:
+                continue
+            item, src, conn = row
             try:
                 secrets_dict = decrypt_secrets(conn.encrypted_secrets)
             except CredentialError:
                 continue
-            jobs.append({
+            job = {
                 "outbox_id": item.id,
                 "user_id": item.user_id,
                 "source_id": src.id,
@@ -895,12 +904,8 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
                 "remote_uid": item.remote_uid,
                 "remote_href": item.remote_href,
                 "payload": json.loads(item.payload_json or "{}"),
-            })
-    finally:
-        session.close()
-
-    processed = 0
-    for job in jobs:
+                "payload_json": item.payload_json,
+            }
         push_res: PushResult | None = None
         updated_secrets: dict | None = None
         updated_expires: datetime | None = None
@@ -944,7 +949,7 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
 
                 if (job["action"] == "upsert" and job["event_id"] is not None
                         and (outbox_row.action == "delete" or outbox_row.event_id is None)):
-                    # An archival or deletion superseded this push while it was in flight.
+                    # A cancellation or deletion superseded this push while it was in flight.
                     if push_res is not None:
                         outbox_row.action = "delete"
                         outbox_row.remote_uid = push_res.remote_uid[:255] or outbox_row.remote_uid
@@ -960,6 +965,18 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
                     continue
                 if outbox_row.status != "pending":
                     connection.rollback()
+                    continue
+                if outbox_row.action != job["action"] or outbox_row.payload_json != job["payload_json"]:
+                    # Leave the newer intent queued. An upsert may have just created
+                    # the remote item, so give the queued update its new address.
+                    if push_res is not None and outbox_row.action == "upsert":
+                        outbox_row.remote_uid = push_res.remote_uid[:255] or outbox_row.remote_uid
+                        outbox_row.remote_href = push_res.remote_href[:1000] or outbox_row.remote_href
+                        payload = json.loads(outbox_row.payload_json)
+                        payload.update(remote_uid=outbox_row.remote_uid, remote_href=outbox_row.remote_href)
+                        outbox_row.payload_json = json.dumps(payload, ensure_ascii=False)
+                    ws.flush()
+                    connection.commit()
                     continue
                 if err_msg is not None:
                     outbox_row.attempts += 1
