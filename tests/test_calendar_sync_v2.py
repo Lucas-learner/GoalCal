@@ -15,9 +15,10 @@ from sqlalchemy import create_engine, select
 from goalcal import auth, crypto, db, migrations, safe_fetch, storage
 from goalcal.auth_proxy import app
 from goalcal.domain import bidirectional_sync, calendar_sync, goals as goal_service
-from goalcal.domain.sync_providers import CalDavAdapter, GoogleCalendarAdapter, OutlookCalendarAdapter
+from goalcal.domain.sync_providers import CalDavAdapter, GoogleCalendarAdapter, OutlookCalendarAdapter, PushResult
 from goalcal.models import CalendarConnection, CalendarSource, Event, EventSyncLink, Goal, Step, SyncOutbox
 from goalcal.web.http import api
+from goalcal.web.models import Habit, HabitOccurrence, HabitRule
 
 ORIGIN = "https://goalcal.test"
 PASSWORD = "long-sync-v2-password"
@@ -68,6 +69,95 @@ def proxy_request(method, path, *, cookies=None, headers=None, json_body=None):
 
     import asyncio
     return asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ("goal", "habit"))
+@pytest.mark.parametrize("in_flight", (False, True))
+def test_delete_archived_item_with_synced_event(accounts, monkeypatch, kind, in_flight):
+    _, (user_id, _), (token, other_token) = accounts
+    start = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2)
+    step_id = None
+    with db.session_scope() as session:
+        if kind == "goal":
+            goal = goal_service.create_goal(
+                session, user_id, "Run 10K",
+                step_defs=[{"title": "Train", "est_min": 30}],
+            )
+            item_id, step_id = goal.id, goal.steps[0].id
+        else:
+            habit = Habit(user_id=user_id, timezone="Asia/Shanghai", start_date=start.date())
+            session.add(habit)
+            session.flush()
+            item_id = habit.id
+            session.add(HabitRule(
+                user_id=user_id, habit_id=item_id, effective_date=start.date(),
+                definition=json.dumps({"title": "Read", "mode": "weekly", "weekly_target": 3,
+                                       "start_time": None, "est_min": 30}),
+            ))
+        connection = CalendarConnection(user_id=user_id, provider="caldav",
+                                        encrypted_secrets=crypto.encrypt_secrets({"password": "test"}))
+        session.add(connection)
+        session.flush()
+        source = CalendarSource(user_id=user_id, connection_id=connection.id, provider="caldav",
+                                name="GoalCal", direction="two_way", writable=True, is_goalcal_calendar=True)
+        event = Event(user_id=user_id, step_id=step_id, title="Completed session", status="done",
+                      kind="block" if kind == "goal" else "habit", source="web",
+                      start_utc=start, end_utc=start + timedelta(minutes=30))
+        session.add_all([source, event])
+        session.flush()
+        event_id = event.id
+        remote_uid = "completed-session"
+        if kind == "habit":
+            session.add(HabitOccurrence(id="completed-session", user_id=user_id, habit_id=item_id,
+                                        day=start.date(), status="done", event_id=event_id))
+        if in_flight:
+            assert bidirectional_sync.enqueue_event_sync(session, user_id, event, now_naive=start) == 1
+        else:
+            session.add(EventSyncLink(user_id=user_id, source_id=source.id, event_id=event_id, remote_uid=remote_uid))
+
+    path = f"/{kind}s/{item_id}"
+    version = api_request(token, "GET", path).json()["version"]
+    method, status_path = ("PATCH", path) if kind == "goal" else ("POST", path + "/status")
+    archived = api_request(token, method, status_path, {"version": version, "status": "archived"})
+    assert archived.status_code == 200, archived.text
+    body = {"version": archived.json()[kind]["version"]}
+    assert api_request(other_token, "DELETE", path, body).status_code == 404
+
+    def delete_item():
+        response = api_request(token, "DELETE", path, body, key="delete-archived")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    if in_flight:
+        deletions = []
+
+        def finish_upsert(_url, _username, _password, _payload):
+            deletions.append(delete_item())
+            return PushResult(remote_uid)
+
+        monkeypatch.setattr(CalDavAdapter, "push_upsert", finish_upsert)
+        bidirectional_sync.process_outbox_once()
+        assert len(deletions) == 1
+        deleted = deletions[0]
+    else:
+        deleted = delete_item()
+    assert delete_item() == deleted
+    items = api_request(token, "GET", f"/{kind}s?include_archived=1").json()[f"{kind}s"]
+    assert all(item["id"] != item_id for item in items)
+
+    with db.session_scope() as session:
+        assert session.get(Event, event_id) is None
+        if kind == "habit":
+            assert session.get(HabitOccurrence, "completed-session") is None
+            assert session.scalar(select(HabitRule).where(HabitRule.habit_id == item_id)) is None
+        assert session.scalar(select(EventSyncLink).where(EventSyncLink.event_id == event_id)) is None
+        queued = session.scalars(select(SyncOutbox)).one()
+        assert (queued.event_id, queued.action, queued.remote_uid, queued.status) == (None, "delete", remote_uid, "pending")
+
+    removed = []
+    monkeypatch.setattr(CalDavAdapter, "push_delete", lambda _url, _username, _password, uid, _href: removed.append(uid))
+    assert bidirectional_sync.process_outbox_once() == 1
+    assert removed == [remote_uid]
 
 
 def test_crypto_roundtrip_and_production_key_file(tmp_path, monkeypatch):

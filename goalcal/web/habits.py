@@ -646,8 +646,6 @@ class HabitService:
             for event in self.session.scalars(select(Event).where(
                     Event.user_id == self.uid, Event.id.in_(event_ids))):
                 self.session.delete(event)
-        for rule in rules:
-            self.session.delete(rule)
         self.session.delete(habit)
         self.session.flush()
         return {"message": self.t(f"已删除习惯「{title}」", f'Deleted habit "{title}"')}

@@ -170,7 +170,7 @@ def enqueue_event_sync(
     suppress_source_id: int | None = None,
     force: bool = False,
 ) -> int:
-    """Queue outbox push tasks for all enabled bidirectional GoalCal calendars of a user."""
+    """Stage outbox push tasks in the caller's transaction, including during a flush."""
     if not is_exportable_goalcal_event(event):
         return 0
     user = session.get(User, user_id)
@@ -203,8 +203,6 @@ def enqueue_event_sync(
                 EventSyncLink.event_id == event.id,
             )
         )
-        if resolved_action == "delete" and link is None:
-            continue
         if (
             not force
             and resolved_action == "upsert"
@@ -214,9 +212,6 @@ def enqueue_event_sync(
         ):
             continue
 
-        remote_uid = link.remote_uid if link else ""
-        remote_href = link.remote_href if link else ""
-        item_payload = {**payload, "remote_uid": remote_uid, "remote_href": remote_href}
         existing_pending = session.scalar(
             select(SyncOutbox).where(
                 SyncOutbox.source_id == src.id,
@@ -224,6 +219,12 @@ def enqueue_event_sync(
                 SyncOutbox.status == "pending",
             )
         )
+        if resolved_action == "delete" and link is None and existing_pending is None:
+            continue
+        remote = link or existing_pending
+        remote_uid = remote.remote_uid if remote else ""
+        remote_href = remote.remote_href if remote else ""
+        item_payload = {**payload, "remote_uid": remote_uid, "remote_href": remote_href}
         if existing_pending is not None:
             existing_pending.action = resolved_action
             existing_pending.remote_uid = remote_uid
@@ -233,6 +234,8 @@ def enqueue_event_sync(
             existing_pending.attempts = 0
             existing_pending.last_error = ""
             existing_pending.updated_at = now_naive
+            if resolved_action == "delete" and not (remote_uid or remote_href):
+                existing_pending.status = "done"
         else:
             session.add(
                 SyncOutbox(
@@ -251,7 +254,6 @@ def enqueue_event_sync(
                 )
             )
         queued += 1
-    session.flush()
     return queued
 
 
@@ -905,17 +907,18 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
         err_msg: str | None = None
         auth_failed = False
         try:
-            push_res, updated_secrets, updated_expires = _push_item(
-                job["provider"],
-                conn_username=job["conn_username"],
-                secrets_dict=job["secrets_dict"],
-                source_url=job["source_url"],
-                remote_calendar_id=job["remote_calendar_id"],
-                action=job["action"],
-                payload=job["payload"],
-                remote_uid=job["remote_uid"],
-                remote_href=job["remote_href"],
-            )
+            if job["action"] == "delete" or job["event_id"] is not None:
+                push_res, updated_secrets, updated_expires = _push_item(
+                    job["provider"],
+                    conn_username=job["conn_username"],
+                    secrets_dict=job["secrets_dict"],
+                    source_url=job["source_url"],
+                    remote_calendar_id=job["remote_calendar_id"],
+                    action=job["action"],
+                    payload=job["payload"],
+                    remote_uid=job["remote_uid"],
+                    remote_href=job["remote_href"],
+                )
         except SyncAuthError as exc:
             auth_failed = True
             err_msg = str(exc)
@@ -930,7 +933,7 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
             try:
                 outbox_row = ws.get(SyncOutbox, job["outbox_id"])
                 conn_row = ws.get(CalendarConnection, job["connection_id"])
-                if outbox_row is None or outbox_row.status != "pending":
+                if outbox_row is None:
                     connection.rollback()
                     continue
                 if conn_row is not None and updated_secrets is not None:
@@ -939,6 +942,25 @@ def process_outbox_once(*, now: datetime | None = None, batch_size: int = 20) ->
                     conn_row.status = "active"
                     conn_row.last_error = ""
 
+                if (job["action"] == "upsert" and job["event_id"] is not None
+                        and (outbox_row.action == "delete" or outbox_row.event_id is None)):
+                    # An archival or deletion superseded this push while it was in flight.
+                    if push_res is not None:
+                        outbox_row.action = "delete"
+                        outbox_row.remote_uid = push_res.remote_uid[:255] or outbox_row.remote_uid
+                        outbox_row.remote_href = push_res.remote_href[:1000] or outbox_row.remote_href
+                        outbox_row.status = "pending"
+                        outbox_row.next_attempt_at = outbox_row.updated_at = now_naive
+                        outbox_row.attempts = 0
+                        outbox_row.last_error = ""
+                        ws.flush()
+                        connection.commit()
+                    else:
+                        connection.rollback()
+                    continue
+                if outbox_row.status != "pending":
+                    connection.rollback()
+                    continue
                 if err_msg is not None:
                     outbox_row.attempts += 1
                     outbox_row.last_error = err_msg[:500]
