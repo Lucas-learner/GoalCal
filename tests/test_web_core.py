@@ -398,3 +398,11 @@ def test_update_me_persists_calendar_palette(service):
         assert service.update_me({"calendar_palette": choice})["calendar_palette"] == choice
     assert service.update_me({"calendar_palette": ""})["calendar_palette"] == ""
     assert_error("validation", lambda: service.update_me({"calendar_palette": "neon"}))
+
+
+def test_update_me_persists_onboarding(service):
+    assert service.me()["onboarding"] == ""
+    for choice in ("done", "dismissed"):
+        assert service.update_me({"onboarding": choice})["onboarding"] == choice
+    assert service.update_me({"onboarding": ""})["onboarding"] == ""
+    assert_error("validation", lambda: service.update_me({"onboarding": "skipped"}))

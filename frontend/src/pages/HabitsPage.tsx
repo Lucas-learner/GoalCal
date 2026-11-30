@@ -218,7 +218,7 @@ export function HabitsPage() {
   const selected = detail.data;
   const groups = Object.entries(statuses).filter(([status]) => status !== 'archived');
   const newHabitButton = (
-    <Link className="btn primary" to="/habits/new">
+    <Link className="btn primary" to="/habits/new" data-tour="habit-new-cta">
       {t('+ 新习惯', '+ New habit')}
     </Link>
   );

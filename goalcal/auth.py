@@ -290,6 +290,19 @@ def update_timezone(user_id: int, tz: str) -> str:
     return cleaned
 
 
+def update_name(user_id: int, name: str) -> str:
+    cleaned = (name or '').strip()
+    if not cleaned or len(cleaned) > 50:
+        raise AuthError('无效的昵称')
+    with connect() as con:
+        con.execute('BEGIN IMMEDIATE')
+        cur = con.execute('UPDATE users SET name=? WHERE id=? AND disabled=0', (cleaned, user_id))
+        if cur.rowcount == 0:
+            raise AuthError('账号不存在或已停用')
+    log.info('name_updated user_id=%s', user_id)
+    return cleaned
+
+
 def manage(username, *, password=None, disabled=None):
     hashed = _hash_password(password) if password is not None else None
     identifier = username.strip().lower()

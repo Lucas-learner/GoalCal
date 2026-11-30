@@ -868,6 +868,7 @@ export function CalendarPage({ timezone }: { timezone: string }) {
           <button
             type="button"
             className="btn calendar-sync-btn"
+            data-tour="calendar-sync"
             onClick={() => navigate('/settings?section=sync')}
           >
             <SyncIcon />

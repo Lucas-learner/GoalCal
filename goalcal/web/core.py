@@ -393,6 +393,7 @@ class Service:
             "lang": self._ui_pref("lang", ("zh", "en")),
             "theme": self._ui_pref("theme", ("light", "dark")),
             "calendar_palette": self._ui_pref("calendar_palette", ("calm", "mono", "vivid")),
+            "onboarding": self._ui_pref("onboarding", ("done", "dismissed")),
         }
         if settings.desktop:
             from ..desktop_model import needs_model_setup
@@ -413,6 +414,14 @@ class Service:
                 ("calm", "mono", "vivid"),
                 "日历配色选项无效",
                 "Invalid calendar palette option",
+            )
+        if "onboarding" in body:
+            self._save_ui_pref(
+                "onboarding",
+                body["onboarding"],
+                ("done", "dismissed"),
+                "引导状态选项无效",
+                "Invalid onboarding option",
             )
         self.session.flush()
         return self.me()

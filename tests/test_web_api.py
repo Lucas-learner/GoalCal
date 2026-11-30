@@ -960,6 +960,60 @@ def test_me_theme_preference_persistence_and_validation(accounts):
     asyncio.run(run())
 
 
+def test_me_onboarding_preference_persistence_and_validation(accounts):
+    _, tokens = accounts
+
+    async def run():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url=ORIGIN,
+            cookies={'goalcal_session': tokens[0]},
+        ) as c:
+            initial = await c.get('/api/v1/me')
+            assert initial.status_code == 200
+            assert initial.json()['onboarding'] == ''
+
+            dismissed = await c.patch('/api/v1/me', json={'onboarding': 'dismissed'}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'onb-dismiss-1'})
+            assert dismissed.status_code == 200
+            assert dismissed.json()['onboarding'] == 'dismissed'
+
+            done = await c.patch('/api/v1/me', json={'onboarding': 'done'}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'onb-done-1'})
+            assert done.status_code == 200
+            assert done.json()['onboarding'] == 'done'
+
+            reset = await c.patch('/api/v1/me', json={'onboarding': ''}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'onb-reset-1'})
+            assert reset.status_code == 200
+            assert reset.json()['onboarding'] == ''
+
+            invalid = await c.patch('/api/v1/me', json={'onboarding': 'skipped'}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'onb-bad-1'})
+            assert invalid.status_code == 422
+
+    asyncio.run(run())
+
+
+def test_me_name_update_and_validation(accounts):
+    _, tokens = accounts
+
+    async def run():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url=ORIGIN,
+            cookies={'goalcal_session': tokens[0]},
+        ) as c:
+            renamed = await c.patch('/api/v1/me', json={'name': '  Lucas  '}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'name-set-1'})
+            assert renamed.status_code == 200
+            assert renamed.json()['name'] == 'Lucas'
+            assert (await c.get('/api/v1/me')).json()['name'] == 'Lucas'
+
+            blank = await c.patch('/api/v1/me', json={'name': '   '}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'name-blank-1'})
+            assert blank.status_code == 422
+
+            too_long = await c.patch('/api/v1/me', json={'name': 'x' * 51}, headers={'Origin': ORIGIN, 'Idempotency-Key': 'name-long-1'})
+            assert too_long.status_code == 422
+
+    asyncio.run(run())
+
+
 def test_habit_occurrence_is_tenant_scoped_and_concurrent_completion_counts_once(accounts):
     _, (owner, other) = accounts
     day = request(owner, 'GET', '/today').json()['date']

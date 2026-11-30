@@ -407,6 +407,7 @@ export function NewGoalPage({ timezone }: { timezone: string }) {
             <textarea
               id="new-goal-title-input"
               className="goal-input"
+              data-tour="new-goal-title"
               placeholder={t(
                 '例如：我希望在 30 天内发布第一条关于个人知识管理的短视频。',
                 'e.g. Publish my first short video about personal knowledge management within 30 days.',
@@ -871,6 +872,7 @@ export function NewGoalPage({ timezone }: { timezone: string }) {
               <button
                 type="button"
                 className="btn primary"
+                data-tour="save-and-schedule"
                 disabled={isBusy}
                 onClick={() => handleSave(true)}
               >

@@ -20,6 +20,11 @@ test('root, open email registration, email login, language and feedback', async 
   await page.getByRole('textbox', { name: 'Password', exact: true }).fill('Audit-2026-safe!');
   await page.getByRole('button', { name: 'Log in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
+  // Fresh accounts get the first-run tour; dismiss it to keep testing auth flows.
+  const welcome = page.getByRole('dialog', { name: 'Welcome to GoalCal' });
+  await expect(welcome).toBeVisible();
+  await welcome.getByRole('button', { name: 'Explore on my own', exact: true }).click();
+  await expect(welcome).toBeHidden();
   await page.goto('/');
   await expect(page).toHaveURL(/\/app\/$/);
   await page.goto('/app/settings');

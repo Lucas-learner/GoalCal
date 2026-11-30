@@ -395,14 +395,17 @@ def prepare(token, action, resource, body, *, lang: str | None = None):
             release_source(source_id)
 
     if action == 'update_me':
-        if 'timezone' in body:
+        if 'timezone' in body or 'name' in body:
             with scoped(token) as (session, principal):
                 resolved_lang = _effective_lang(lang, session, principal.user_id)
                 uid = principal.user_id
             try:
-                auth.update_timezone(uid, body['timezone'])
+                if 'timezone' in body:
+                    auth.update_timezone(uid, body['timezone'])
+                if 'name' in body:
+                    auth.update_name(uid, body['name'])
             except auth.AuthError as exc:
-                raise ApiError('validation', pick(resolved_lang, str(exc), 'Invalid time zone.'), 422) from None
+                raise ApiError('validation', pick(resolved_lang, str(exc), 'Invalid account field.'), 422) from None
         return body
 
     if action not in {'intake', 'draft', 'assistant_turn', 'refill', 'update_step', 'checkin_execution', 'checkin_event'}:

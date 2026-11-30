@@ -283,7 +283,9 @@ export const api = {
       lang?: '' | 'zh' | 'en';
       theme?: '' | 'light' | 'dark';
       calendar_palette?: '' | 'calm' | 'mono' | 'vivid';
+      onboarding?: '' | 'done' | 'dismissed';
       timezone?: string;
+      name?: string;
     },
     idempotencyKey?: string,
   ) => apiWrite<User>('/me', 'PATCH', body, { idempotencyKey }),

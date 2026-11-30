@@ -23,7 +23,7 @@ PYTHON=var/macos/venv/bin/python bash deploy/macos/build.sh
 
 ## 分发到 GitHub Releases
 
-测试构建使用临时签名。面向一般用户分发时，在具备 Developer ID Application 签名证书和公证凭据的机器上设置 `GOALCAL_SIGN_IDENTITY` 与 `GOALCAL_NOTARY_PROFILE`，使用同一脚本生成签名、公证并装订票据后的 DMG。随后将 DMG 和 SHA-256 上传到对应版本的 GitHub Release。版本来自 `goalcal/__init__.py`。 [Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
+当前分发包保留临时签名（adhoc），不做 Developer ID 签名与公证——开发者账号尚未申请。这是预期行为：用户首次打开会看到「无法验证开发者」提示，需在 系统设置 → 隐私与安全性 中点「仍要打开」。向用户分发时应附带这一句说明。后续 release 包继续保持这一形态，直到具备 Developer ID Application 签名证书和公证凭据；届时在构建机上设置 `GOALCAL_SIGN_IDENTITY` 与 `GOALCAL_NOTARY_PROFILE`，用同一脚本生成签名、公证并装订票据后的 DMG 即可，无需改脚本。DMG 和 SHA-256 上传到对应版本的 GitHub Release。版本来自 `goalcal/__init__.py`。 [Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
 
 ### Google Calendar
 

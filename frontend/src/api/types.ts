@@ -6,6 +6,7 @@ export interface User {
   lang?: string;
   theme?: string;
   calendar_palette?: string;
+  onboarding?: string;
   desktop?: boolean;
   desktop_setup_required?: boolean;
   can_manage?: boolean;

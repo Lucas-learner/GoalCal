@@ -12,6 +12,7 @@ import {
 } from '../lib/datetime';
 import { useIdempotentAction } from '../lib/useIdempotentMutation';
 import { useI18n } from '../i18n';
+import { useOnboarding } from '../onboarding/OnboardingContext';
 import { useAppState } from '../state/AppStateContext';
 import { Modal } from './Modal';
 import { EmptyState, ErrorBanner } from './StateFeedback';
@@ -54,6 +55,7 @@ function computeWindowBounds(
 export function ProposalModal({ timezone }: { timezone: string }) {
   const queryClient = useQueryClient();
   const { activeProposal, openProposalModal, closeProposalModal, recordMutationResult } = useAppState();
+  const { noteScheduled } = useOnboarding();
   const { lang, t } = useI18n();
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [activePeriod, setActivePeriod] = useState<PeriodKey>('all');
@@ -93,6 +95,7 @@ export function ProposalModal({ timezone }: { timezone: string }) {
       recordMutationResult(res);
       await invalidateAfterWrite(queryClient, { goalId: activeProposal?.goal_id });
       setSelectedIndex(null);
+      noteScheduled();
       closeProposalModal();
     },
     onError: async (err) => {
@@ -130,6 +133,7 @@ export function ProposalModal({ timezone }: { timezone: string }) {
     onSuccess: async (res) => {
       recordMutationResult(res);
       await invalidateAfterWrite(queryClient, { goalId: activeProposal?.goal_id });
+      noteScheduled();
       closeProposalModal();
     },
     onError: async (err) => {
@@ -287,7 +291,7 @@ export function ProposalModal({ timezone }: { timezone: string }) {
               }
             />
           ) : (
-            <div>
+            <div data-tour="proposal-slots">
               <div className="field-help" style={{ marginBottom: 8 }}>
                 {t('点击时段即可安排', 'Click any slot to schedule')}
               </div>

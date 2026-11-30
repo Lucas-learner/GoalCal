@@ -238,7 +238,9 @@ class UpdateMe(Input):
     lang: Literal['', 'zh', 'en'] | None = None
     theme: Literal['', 'light', 'dark'] | None = None
     calendar_palette: Literal['', 'calm', 'mono', 'vivid'] | None = None
+    onboarding: Literal['', 'done', 'dismissed'] | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=50)
 
 
 class UpdateEmailReminders(Input):

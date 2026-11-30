@@ -1572,12 +1572,12 @@ describe('GoalCal critical interactions', () => {
       calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
 
       if (url === '/api/v1/me' && method === 'GET') {
-        return jsonResponse({ id: 1, name: 'Yan Li', email: 'yan@example.com', timezone: currentTz, lang: 'zh' });
+        return jsonResponse({ id: 1, name: 'Yan Li', email: 'yan@example.com', timezone: currentTz, lang: 'zh', onboarding: 'done' });
       }
       if (url === '/api/v1/me' && method === 'PATCH') {
         const parsed = JSON.parse(String(init?.body || '{}'));
         if (parsed.timezone) currentTz = parsed.timezone;
-        return jsonResponse({ id: 1, name: 'Yan Li', email: 'yan@example.com', timezone: currentTz, lang: 'zh' });
+        return jsonResponse({ id: 1, name: 'Yan Li', email: 'yan@example.com', timezone: currentTz, lang: 'zh', onboarding: 'done' });
       }
       if (url === '/api/v1/reminders' && method === 'GET') {
         return jsonResponse({

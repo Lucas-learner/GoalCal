@@ -9,6 +9,7 @@ import { DesktopAccountSettings, DesktopHostedNotice } from './components/Deskto
 import { DesktopModelSettings } from './components/DesktopModelSettings';
 import { ErrorBanner, SkeletonCard } from './components/StateFeedback';
 import { useI18n } from './i18n';
+import { OnboardingProvider } from './onboarding/OnboardingContext';
 import {
   loadCalendarPage,
   loadGoalsPage,
@@ -99,6 +100,7 @@ export function AppContent() {
   }
 
   return (
+    <OnboardingProvider>
     <AppShell user={user}>
       {user?.desktop ? <DesktopHostedNotice /> : null}
       {meQuery.isLoading ? (
@@ -123,6 +125,7 @@ export function AppContent() {
         </Routes></Suspense>
       )}
     </AppShell>
+    </OnboardingProvider>
   );
 }
 

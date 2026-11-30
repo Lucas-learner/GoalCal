@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, generateIdempotencyKey } from '../api/client';
 import { invalidateAfterWrite, queryKeys } from '../api/queryKeys';
@@ -14,6 +14,7 @@ import { ErrorBanner, SkeletonCard } from '../components/StateFeedback';
 import { WindowGroupEditor, validateWindowGroup } from '../components/TimePreferencesEditor';
 import { type LangPreference, useI18n } from '../i18n';
 import { useIdempotentAction } from '../lib/useIdempotentMutation';
+import { useOnboarding } from '../onboarding/OnboardingContext';
 import { useAppState } from '../state/AppStateContext';
 import { type CalendarPalette, type ThemePreference, useTheme } from '../theme';
 
@@ -43,19 +44,19 @@ const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
 ];
 
 const COMMON_TIMEZONES: Array<{ value: string; zh: string; en: string }> = [
-  { value: 'Asia/Shanghai', zh: '中国标准时间（Asia/Shanghai）', en: 'China (Asia/Shanghai)' },
-  { value: 'Asia/Hong_Kong', zh: '香港时间（Asia/Hong_Kong）', en: 'Hong Kong (Asia/Hong_Kong)' },
-  { value: 'Asia/Taipei', zh: '台北时间（Asia/Taipei）', en: 'Taipei (Asia/Taipei)' },
-  { value: 'Asia/Tokyo', zh: '东京（Asia/Tokyo）', en: 'Tokyo (Asia/Tokyo)' },
-  { value: 'Asia/Singapore', zh: '新加坡（Asia/Singapore）', en: 'Singapore (Asia/Singapore)' },
-  { value: 'Europe/London', zh: '伦敦（Europe/London）', en: 'London (Europe/London)' },
-  { value: 'Europe/Paris', zh: '巴黎（Europe/Paris）', en: 'Paris (Europe/Paris)' },
-  { value: 'Europe/Berlin', zh: '柏林（Europe/Berlin）', en: 'Berlin (Europe/Berlin)' },
-  { value: 'America/New_York', zh: '美国东部（America/New_York）', en: 'US Eastern (America/New_York)' },
-  { value: 'America/Chicago', zh: '美国中部（America/Chicago）', en: 'US Central (America/Chicago)' },
-  { value: 'America/Los_Angeles', zh: '美国太平洋（America/Los_Angeles）', en: 'US Pacific (America/Los_Angeles)' },
-  { value: 'Australia/Sydney', zh: '悉尼（Australia/Sydney）', en: 'Sydney (Australia/Sydney)' },
-  { value: 'UTC', zh: '协调世界时（UTC）', en: 'UTC' },
+  { value: 'Asia/Shanghai', zh: '中国标准时间', en: 'China Standard' },
+  { value: 'Asia/Hong_Kong', zh: '香港时间', en: 'Hong Kong' },
+  { value: 'Asia/Taipei', zh: '台北时间', en: 'Taipei' },
+  { value: 'Asia/Tokyo', zh: '东京', en: 'Tokyo' },
+  { value: 'Asia/Singapore', zh: '新加坡', en: 'Singapore' },
+  { value: 'Europe/London', zh: '伦敦', en: 'London' },
+  { value: 'Europe/Paris', zh: '巴黎', en: 'Paris' },
+  { value: 'Europe/Berlin', zh: '柏林', en: 'Berlin' },
+  { value: 'America/New_York', zh: '美国东部', en: 'US Eastern' },
+  { value: 'America/Chicago', zh: '美国中部', en: 'US Central' },
+  { value: 'America/Los_Angeles', zh: '美国太平洋', en: 'US Pacific' },
+  { value: 'Australia/Sydney', zh: '悉尼', en: 'Sydney' },
+  { value: 'UTC', zh: '协调世界时', en: 'UTC' },
 ];
 
 function parseSettingsSection(raw: string | null): SettingsSectionId {
@@ -94,6 +95,13 @@ export function SettingsPage({ user }: { user: User | undefined }) {
     },
     [setSearchParams],
   );
+
+  const navigate = useNavigate();
+  const { startReplay } = useOnboarding();
+  const handleReplayOnboarding = useCallback(() => {
+    startReplay();
+    navigate('/');
+  }, [startReplay, navigate]);
 
   const availabilityQuery = useQuery({
     queryKey: queryKeys.availability,
@@ -195,6 +203,28 @@ export function SettingsPage({ user }: { user: User | undefined }) {
       ]);
     },
   });
+
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const saveNameFn = useCallback(
+    async (name: string, key: string) => api.updateMe({ name }, key),
+    [],
+  );
+  const saveNameAction = useIdempotentAction(saveNameFn, {
+    onSuccess: (updatedUser) => {
+      queryClient.setQueryData(queryKeys.me, updatedUser);
+      setNameDraft(null);
+      recordMutationResult({ message: t('昵称已更新', 'Name updated') });
+    },
+  });
+  const commitNameDraft = () => {
+    if (nameDraft === null) return;
+    const next = nameDraft.trim();
+    if (next && next !== user?.name) {
+      void saveNameAction.run(next);
+    } else {
+      setNameDraft(null);
+    }
+  };
 
   const saveFn = useCallback(
     async (body: Availability, key: string) => api.saveAvailability(body, key),
@@ -513,19 +543,47 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                   saveLangAction.actionError ??
                   saveThemeAction.actionError ??
                   saveCalendarPaletteAction.actionError ??
-                  saveTimezoneAction.actionError
+                  saveTimezoneAction.actionError ??
+                  saveNameAction.actionError
                 }
               />
-              <div className="card-flat settings-card">
+              <div className="card-flat settings-card settings-general-card">
                 <div className="setting-row">
-                  <div className="setting-name">{user?.desktop ? t('数据存储', 'Data storage') : t('账号', 'Account')}</div>
-                  <div className="setting-control" style={{ fontSize: 12, fontWeight: 600 }}>
-                    {user?.desktop ? t('本机使用', 'On this Mac') : user?.name || '—'}
-                  </div>
+                  {user?.desktop ? (
+                    <>
+                      <div className="setting-name">{t('数据存储', 'Data storage')}</div>
+                      <div className="setting-control setting-control-text">
+                        {t('本机使用', 'On this Mac')}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label className="setting-name" htmlFor="setting-name-input">
+                        {t('账号', 'Account')}
+                      </label>
+                      <div className="setting-control">
+                        <input
+                          id="setting-name-input"
+                          className="input"
+                          value={nameDraft ?? user?.name ?? ''}
+                          disabled={saveNameAction.isPending}
+                          maxLength={50}
+                          aria-label={t('账号昵称', 'Account name')}
+                          onChange={(e) => setNameDraft(e.target.value)}
+                          onBlur={commitNameDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
                 {!user?.desktop ? <div className="setting-row">
                   <div className="setting-name">{t('邮箱', 'Email')}</div>
-                  <div className="setting-control" style={{ fontSize: 12 }}>
+                  <div className="setting-control setting-control-text">
                     {user?.email || t('未绑定', 'Not set')}
                   </div>
                 </div> : null}
@@ -604,6 +662,14 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                       <option value="mono">{t('纸墨单色', 'Monochrome')}</option>
                       <option value="vivid">{t('明亮彩块', 'Vivid')}</option>
                     </select>
+                  </div>
+                </div>
+                <div className="setting-row">
+                  <div className="setting-name">{t('新手引导', 'Onboarding')}</div>
+                  <div className="setting-control">
+                    <button type="button" className="btn" onClick={handleReplayOnboarding}>
+                      {t('重新观看', 'Replay')}
+                    </button>
                   </div>
                 </div>
               </div>

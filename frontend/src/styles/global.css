@@ -3555,3 +3555,117 @@ label.archived-item-main {
   font-weight: 400;
   line-height: 1.4;
 }
+
+/* Onboarding tour */
+.tour-highlight {
+  position: relative;
+  z-index: 65;
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: var(--control);
+}
+
+.tour-coachmark {
+  position: fixed;
+  z-index: 70;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-toast);
+  padding: 14px 16px;
+}
+
+.tour-coachmark-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.tour-coachmark-body {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.tour-coachmark-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--backdrop-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.tour-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 24px;
+}
+
+.tour-card-title {
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+.tour-card-body {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.tour-card-note {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  border-radius: var(--control);
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.tour-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+
+/* Settings · general card: one control column, consistent per control type */
+.settings-general-card .setting-control {
+  width: 176px;
+  max-width: 56vw;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.settings-general-card .setting-control .select,
+.settings-general-card .setting-control .input {
+  width: 100%;
+}
+
+.settings-general-card .setting-control .btn {
+  height: 38px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.setting-control-text {
+  font-size: 13px;
+  text-align: right;
+  color: var(--ink);
+}

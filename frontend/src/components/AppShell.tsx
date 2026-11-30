@@ -7,6 +7,7 @@ import type { User } from '../api/types';
 import { useIdempotentAction } from '../lib/useIdempotentMutation';
 import { useI18n } from '../i18n';
 import { loadAssistantDrawer, preloadRoute } from '../lib/routePreload';
+import { OnboardingGuides } from '../onboarding/OnboardingGuides';
 import { useAppState } from '../state/AppStateContext';
 import { BrandMark } from './BrandMark';
 import { CalendarIcon, HomeIcon, RepeatIcon, SettingsIcon, TargetIcon } from './Icons';
@@ -109,10 +110,10 @@ export function AppShell({
       : `/_goalcal/login?next=${encodeURIComponent(currentAppPath)}`;
 
   const navItems = [
-    { to: '/', label: t('今天', 'Today'), icon: <HomeIcon />, end: true },
-    { to: '/goals', label: t('目标', 'Goals'), icon: <TargetIcon />, end: false },
-    { to: '/habits', label: t('习惯', 'Habits'), icon: <RepeatIcon />, end: false },
-    { to: '/calendar', label: t('日历', 'Calendar'), icon: <CalendarIcon />, end: false },
+    { to: '/', label: t('今天', 'Today'), icon: <HomeIcon />, end: true, tour: 'nav-today' },
+    { to: '/goals', label: t('目标', 'Goals'), icon: <TargetIcon />, end: false, tour: undefined },
+    { to: '/habits', label: t('习惯', 'Habits'), icon: <RepeatIcon />, end: false, tour: undefined },
+    { to: '/calendar', label: t('日历', 'Calendar'), icon: <CalendarIcon />, end: false, tour: 'nav-calendar' },
   ];
 
   return (
@@ -129,6 +130,7 @@ export function AppShell({
               key={item.to}
               to={item.to}
               end={item.end}
+              data-tour={item.tour}
               onMouseEnter={() => preloadRoute(item.to, queryClient)}
               onFocus={() => preloadRoute(item.to, queryClient)}
               className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
@@ -197,6 +199,8 @@ export function AppShell({
 
       <ProposalModal timezone={timezone} />
 
+      <OnboardingGuides />
+
       {undoEntry ? (
         <div className="undo-toast-region" aria-live="polite">
           <div
@@ -233,7 +237,7 @@ export function AppShell({
 
       <nav className="mobile-nav" aria-label={t('移动导航', 'Mobile navigation')}>
         {navItems.map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.end}
+          <NavLink key={item.to} to={item.to} end={item.end} data-tour={item.tour}
             className={({ isActive }) => `mobile-nav-item${isActive ? ' active' : ''}`}>
             {item.icon}
             <span>{item.label}</span>
