@@ -1952,6 +1952,48 @@ button.habit-day {
   border-bottom: 0;
 }
 
+.archived-toolbar,
+.archived-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.archived-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.archived-item-main input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+label.archived-item-main {
+  cursor: pointer;
+}
+
+.archived-item-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.archived-item-text > span {
+  display: block;
+}
+
+.archived-delete-list {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  max-height: 160px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
 .sync-card {
   padding: 18px;
 }

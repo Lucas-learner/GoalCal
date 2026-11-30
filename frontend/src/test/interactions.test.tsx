@@ -27,6 +27,78 @@ function renderApp(initialPath = '/') {
 }
 
 describe('GoalCal critical interactions', () => {
+  it('deletes selected archived goals and habits together and retries only unconfirmed items', async () => {
+    const goals = [
+      { id: 7, title: '旧目标', status: 'archived', version: 'g7', steps: [] },
+      { id: 8, title: '保留目标', status: 'archived', version: 'g8', steps: [] },
+    ];
+    const habits = [
+      { id: 7, status: 'archived', version: 'h7', rule: { title: '旧习惯', mode: 'weekly', weekly_target: 3, est_min: 20 } },
+    ];
+    const deletes: Array<{ url: string; key: string | null; body: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input.toString();
+      if (url === '/api/v1/me') {
+        return jsonResponse({ id: 1, name: 'Yan Li', timezone: 'Asia/Shanghai' });
+      }
+      if (url === '/api/v1/goals?include_archived=1') return jsonResponse({ goals });
+      if (url === '/api/v1/habits') return jsonResponse({ habits });
+      if (init?.method === 'DELETE') {
+        deletes.push({ url, key: new Headers(init.headers).get('Idempotency-Key'), body: JSON.parse(String(init.body)) });
+        if (url === '/api/v1/goals/7') {
+          goals.splice(goals.findIndex(({ id }) => id === 7), 1);
+        } else if (url === '/api/v1/habits/7') {
+          if (deletes.filter((request) => request.url === url).length === 1) {
+            return jsonResponse({ error: { code: 'internal_error', message: '暂时无法删除' } }, 500);
+          }
+          habits.pop();
+        }
+        return jsonResponse({ message: '已删除' });
+      }
+      return jsonResponse({});
+    }));
+
+    const user = userEvent.setup();
+    renderApp('/settings?section=archived');
+    await user.click(await screen.findByRole('button', { name: '批量删除' }));
+    expect(screen.getByRole('button', { name: '删除所选' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '全选' }));
+    expect(screen.getByText('已选 3 项')).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: '选择目标「保留目标」' }));
+    expect(screen.getByText('已选 2 项')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '删除所选' }));
+    let dialog = within(screen.getByRole('dialog', { name: '批量删除归档' }));
+    expect(dialog.getByText('旧目标')).toBeVisible();
+    expect(dialog.getByText('旧习惯')).toBeVisible();
+    expect(dialog.queryByText('保留目标')).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(deletes).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: '删除所选' }));
+    dialog = within(screen.getByRole('dialog', { name: '批量删除归档' }));
+    await user.click(dialog.getByRole('button', { name: '确认删除' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('已删除 1 项，1 项未确认删除。');
+    expect(dialog.getByRole('alert')).toHaveTextContent('旧习惯 · 暂时无法删除');
+    expect(deletes).toMatchObject([
+      { url: '/api/v1/goals/7', body: { version: 'g7' } },
+      { url: '/api/v1/habits/7', body: { version: 'h7' } },
+    ]);
+    expect(deletes[0].key).toBeTruthy();
+    expect(deletes[1].key).toBeTruthy();
+    expect(deletes[0].key).not.toBe(deletes[1].key);
+
+    await user.click(dialog.getByRole('button', { name: '重试未确认项' }));
+    expect(await screen.findByText('已删除 2 项归档', { selector: '.undo-toast span' })).toBeVisible();
+    expect(deletes).toHaveLength(3);
+    expect(deletes[2]).toEqual(deletes[1]);
+    expect(screen.queryByText('旧目标')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧习惯')).not.toBeInTheDocument();
+    expect(screen.getByText('保留目标')).toBeVisible();
+    expect(screen.getByRole('button', { name: '恢复' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^删除$/ })).toBeVisible();
+  });
+
   it('calls POST /steps/{id}/start when Today next.event is null', async () => {
     const calls: Array<{ url: string; method: string; body?: string; key?: string | null }> = [];
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {

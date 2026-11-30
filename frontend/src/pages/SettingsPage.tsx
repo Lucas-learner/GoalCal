@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { api, ApiError, generateIdempotencyKey } from '../api/client';
 import { invalidateAfterWrite, queryKeys } from '../api/queryKeys';
 import type { Availability, FeedbackCategory, Goal, Habit, User } from '../api/types';
 import { CalendarSyncSection } from '../components/CalendarSyncSection';
@@ -18,6 +18,19 @@ import { useAppState } from '../state/AppStateContext';
 import { type CalendarPalette, type ThemePreference, useTheme } from '../theme';
 
 type SettingsSectionId = 'account' | 'ai' | 'schedule' | 'reminders' | 'sync' | 'archived' | 'feedback';
+
+type ArchivedItem = { kind: 'goal' | 'habit'; id: number; version: string; title: string };
+type BatchDeleteRequest = ArchivedItem & { requestKey: string };
+type BatchDeleteFailure = { request: BatchDeleteRequest; message: string; retryable: boolean };
+type BatchDelete = {
+  requests: BatchDeleteRequest[];
+  deleted: number;
+  failures: BatchDeleteFailure[];
+};
+
+function archiveKey(item: Pick<ArchivedItem, 'kind' | 'id'>) {
+  return `${item.kind}:${item.id}`;
+}
 
 const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   'account',
@@ -102,6 +115,9 @@ export function SettingsPage({ user }: { user: User | undefined }) {
 
   const [confirmDeleteArchivedGoal, setConfirmDeleteArchivedGoal] = useState<Goal | null>(null);
   const [confirmDeleteArchivedHabit, setConfirmDeleteArchivedHabit] = useState<Habit | null>(null);
+  const [selectingArchives, setSelectingArchives] = useState(false);
+  const [selectedArchives, setSelectedArchives] = useState<Set<string>>(() => new Set());
+  const [deleteBatch, setDeleteBatch] = useState<BatchDelete | null>(null);
 
   const [draftAvail, setDraftAvail] = useState<Availability | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -300,6 +316,58 @@ export function SettingsPage({ user }: { user: User | undefined }) {
     },
   });
 
+  const deleteBatchFn = useCallback(async (requests: BatchDeleteRequest[]) => {
+    const deleted: BatchDeleteRequest[] = [];
+    const failures: BatchDeleteFailure[] = [];
+    for (const request of requests) {
+      try {
+        const remove = request.kind === 'goal' ? api.deleteGoal : api.deleteHabit;
+        await remove(request.id, { version: request.version }, request.requestKey);
+        deleted.push(request);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          deleted.push(request);
+        } else {
+          failures.push({
+            request,
+            message: error instanceof Error ? error.message : '',
+            retryable: !(error instanceof ApiError) || error.unknownOutcome || error.status >= 500,
+          });
+        }
+      }
+    }
+    return { deleted, failures };
+  }, []);
+
+  const deleteBatchAction = useIdempotentAction(deleteBatchFn, {
+    onSuccess: async (result, attempted) => {
+      if (!deleteBatch) return;
+      const attemptedKeys = new Set(attempted.map((request) => request.requestKey));
+      const failures = [
+        ...deleteBatch.failures.filter(({ request }) => !attemptedKeys.has(request.requestKey)),
+        ...result.failures,
+      ];
+      const deleted = deleteBatch.deleted + result.deleted.length;
+      for (const item of result.deleted) {
+        queryClient.removeQueries({ queryKey: item.kind === 'goal' ? queryKeys.goal(item.id) : [...queryKeys.habits, item.id] });
+      }
+      await invalidateAfterWrite(queryClient);
+      if (failures.length) {
+        setSelectedArchives((previous) => {
+          const next = new Set(previous);
+          for (const item of result.deleted) next.delete(archiveKey(item));
+          return next;
+        });
+        setDeleteBatch({ ...deleteBatch, deleted, failures });
+      } else {
+        setDeleteBatch(null);
+        setSelectingArchives(false);
+        setSelectedArchives(new Set());
+        recordMutationResult({ message: t(`已删除 ${deleted} 项归档`, `Deleted ${deleted} archived items`) });
+      }
+    },
+  });
+
   const handleSaveAvailability = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftAvail) return;
@@ -358,11 +426,49 @@ export function SettingsPage({ user }: { user: User | undefined }) {
 
   const archivedGoals = (archivedGoalsQuery.data?.goals ?? []).filter((g) => g.status === 'archived');
   const archivedHabits = (archivedHabitsQuery.data?.habits ?? []).filter((h) => h.status === 'archived');
+  const archivedItems: ArchivedItem[] = [
+    ...archivedGoals.map(({ id, version, title }) => ({ kind: 'goal' as const, id, version, title })),
+    ...archivedHabits.map(({ id, version, rule }) => ({ kind: 'habit' as const, id, version, title: rule.title })),
+  ];
+  const selectedItems = archivedItems.filter((item) => selectedArchives.has(archiveKey(item)));
+  const allArchivesSelected = archivedItems.length > 0 && selectedItems.length === archivedItems.length;
+  const retryableDeletes = deleteBatch?.failures.filter((failure) => failure.retryable).map(({ request }) => request) ?? [];
   const isArchivedBusy =
     restoreGoalAction.isPending ||
     restoreHabitAction.isPending ||
     deleteArchivedGoalAction.isPending ||
-    deleteArchivedHabitAction.isPending;
+    deleteArchivedHabitAction.isPending ||
+    deleteBatchAction.isPending;
+
+  const archiveItemDetails = (kind: ArchivedItem['kind'], id: number, title: string, description: ReactNode) => {
+    const key = archiveKey({ kind, id });
+    const Container = selectingArchives ? 'label' : 'div';
+    return (
+      <Container className="archived-item-main">
+        {selectingArchives && (
+          <input
+            type="checkbox"
+            checked={selectedArchives.has(key)}
+            disabled={isArchivedBusy}
+            aria-label={kind === 'goal' ? t(`选择目标「${title}」`, `Select goal “${title}”`) : t(`选择习惯「${title}」`, `Select habit “${title}”`)}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              setSelectedArchives((previous) => {
+                const next = new Set(previous);
+                if (checked) next.add(key);
+                else next.delete(key);
+                return next;
+              });
+            }}
+          />
+        )}
+        <span className="archived-item-text">
+          <span className="setting-name">{title}</span>
+          {description}
+        </span>
+      </Container>
+    );
+  };
 
   return (
     <div className="settings-wrap">
@@ -681,6 +787,48 @@ export function SettingsPage({ user }: { user: User | undefined }) {
 
           {section === 'archived' ? (
             <section className="settings-section" aria-label={t('已归档', 'Archived')}>
+              {(archivedItems.length > 0 || selectingArchives) && (
+                <div className="archived-toolbar">
+                  {selectingArchives ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={isArchivedBusy || archivedItems.length === 0}
+                        onClick={() => setSelectedArchives(new Set(allArchivesSelected ? [] : archivedItems.map(archiveKey)))}
+                      >
+                        {allArchivesSelected ? t('取消全选', 'Deselect all') : t('全选', 'Select all')}
+                      </button>
+                      <span className="muted" role="status">{t(`已选 ${selectedItems.length} 项`, `${selectedItems.length} selected`)}</span>
+                      <button
+                        type="button"
+                        className="btn small danger"
+                        disabled={isArchivedBusy || selectedItems.length === 0}
+                        onClick={() => {
+                          deleteBatchAction.clearError();
+                          setDeleteBatch({
+                            requests: selectedItems.map((item) => ({ ...item, requestKey: generateIdempotencyKey() })),
+                            deleted: 0,
+                            failures: [],
+                          });
+                        }}
+                      >
+                        {t('删除所选', 'Delete selected')}
+                      </button>
+                      <button type="button" className="btn small" disabled={isArchivedBusy} onClick={() => {
+                        setSelectingArchives(false);
+                        setSelectedArchives(new Set());
+                      }}>
+                        {t('取消', 'Cancel')}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn small" disabled={isArchivedBusy} onClick={() => setSelectingArchives(true)}>
+                      {t('批量删除', 'Bulk delete')}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="settings-section-title">{t('已归档目标', 'Archived goals')}</div>
               <ErrorBanner
                 error={
@@ -710,13 +858,12 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                     const doneCount = goal.steps.filter((s) => s.status === 'done').length;
                     return (
                       <div key={goal.id} className="setting-row">
-                        <div style={{ minWidth: 0 }}>
-                          <div className="setting-name">{goal.title}</div>
-                          <div className="setting-desc tabular-nums">
+                        {archiveItemDetails('goal', goal.id, goal.title, (
+                          <span className="setting-desc tabular-nums">
                             {doneCount} / {goal.steps.length} {t('步', 'steps')} · {Math.round((goal.progress ?? 0) * 100)}%
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                          </span>
+                        ))}
+                        {!selectingArchives && <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
                           <button
                             type="button"
                             className="btn small"
@@ -738,7 +885,7 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                           >
                             {t('删除', 'Delete')}
                           </button>
-                        </div>
+                        </div>}
                       </div>
                     );
                   })}
@@ -767,9 +914,8 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                 <div className="card-flat settings-card">
                   {archivedHabits.map((habit) => (
                     <div key={habit.id} className="setting-row">
-                      <div style={{ minWidth: 0 }}>
-                        <div className="setting-name">{habit.rule.title}</div>
-                        <div className="setting-desc">
+                      {archiveItemDetails('habit', habit.id, habit.rule.title, (
+                        <span className="setting-desc">
                           {habit.rule.mode === 'weekly'
                             ? t(`每周 ${habit.rule.weekly_target} 次`, `${habit.rule.weekly_target} times per week`)
                             : habit.rule.weekdays.length === 7
@@ -777,9 +923,9 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                               : t(`每周 ${habit.rule.weekdays.length} 天`, `${habit.rule.weekdays.length} days per week`)}
                           {' · '}
                           {habit.rule.est_min} {t('分钟', 'min')}
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                        </span>
+                      ))}
+                      {!selectingArchives && <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
                         <button
                           type="button"
                           className="btn small"
@@ -801,7 +947,7 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                         >
                           {t('删除', 'Delete')}
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   ))}
                 </div>
@@ -878,6 +1024,68 @@ export function SettingsPage({ user }: { user: User | undefined }) {
           ) : null}
         </div>
       </div>
+
+      {deleteBatch && (
+        <Modal
+          title={t('批量删除归档', 'Delete archived items')}
+          onClose={() => { if (!deleteBatchAction.isPending) setDeleteBatch(null); }}
+        >
+          {deleteBatch.failures.length ? (
+            <div className="status-banner" role="alert">
+              <div className="status-banner-body">
+                {t(
+                  `已删除 ${deleteBatch.deleted} 项，${deleteBatch.failures.length} 项未确认删除。`,
+                  `Deleted ${deleteBatch.deleted}. Could not confirm deletion for ${deleteBatch.failures.length}.`,
+                )}
+                <ul className="archived-delete-list">
+                  {deleteBatch.failures.map(({ request, message }) => (
+                    <li key={request.requestKey}>{request.title}{message && ` · ${message}`}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="muted" style={{ fontSize: 13, lineHeight: 1.6, marginTop: 0 }}>
+                {t(
+                  `删除所选的 ${deleteBatch.requests.length} 项归档及关联的步骤、记录和日程？此操作不可撤销。`,
+                  `Delete the ${deleteBatch.requests.length} selected archived items and their linked steps, records, and events? This cannot be undone.`,
+                )}
+              </p>
+              <ul className="archived-delete-list">
+                {deleteBatch.requests.map((request) => (
+                  <li key={request.requestKey}>{request.title}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <ErrorBanner error={deleteBatchAction.actionError} />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={deleteBatchAction.isPending}
+              onClick={() => setDeleteBatch(null)}
+            >
+              {deleteBatch.failures.length ? t('关闭', 'Close') : t('取消', 'Cancel')}
+            </button>
+            {(!deleteBatch.failures.length || retryableDeletes.length > 0) && (
+              <button
+                type="button"
+                className="btn danger"
+                disabled={deleteBatchAction.isPending}
+                onClick={() => void deleteBatchAction.run(deleteBatch.failures.length ? retryableDeletes : deleteBatch.requests)}
+              >
+                {deleteBatchAction.isPending
+                  ? t('删除中…', 'Deleting…')
+                  : deleteBatch.failures.length
+                    ? t('重试未确认项', 'Retry unconfirmed')
+                    : t('确认删除', 'Confirm delete')}
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {confirmDeleteArchivedGoal ? (
         <Modal
