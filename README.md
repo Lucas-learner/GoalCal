@@ -2,7 +2,7 @@
 
 让计划适应你的生活节奏。通过目标澄清、计划草稿、可解释排期、执行签到和滚动续阶，把长期目标变成下一步行动。
 
-正式入口：https://goalcal.zhang.sarl 。匿名访问`/`展示中英文官网介绍页，产品应用位于 `/app/`，登录用户访问根路径会直接进入应用。正式在线版使用 React Web + Python API。另有可独立运行的 [macOS 本机版](docs/macos.md)。原 Streamlit/ngrok 部署已经退役。
+正式入口：https://goalcal.zhang.sarl 。匿名访问`/`展示中英文官网介绍页，产品应用位于 `/app/`，登录用户访问根路径会直接进入应用。正式在线版使用 React Web + Python API，部署在 Google Cloud（`make publish` / `make server`）。另有可独立运行的 [macOS 本机版](docs/macos.md)。原 Streamlit/ngrok 部署已经退役并移除。
 
 ## 当前能力
 
@@ -53,17 +53,16 @@ E2E 需要本机 Google Chrome，使用专用 8537 端口。测试不使用生�
 
 [生产手册](docs/production.md) · [试用说明](docs/trial.md) · [系统架构](docs/系统架构图.md) · [接口契约](docs/接口契约.md) · [设计](docs/DESIGN.md) · [整合记录](docs/records/consolidation-2026-11-17.md)
 
-生产使用 `.env.production`、`var/production/goalcal.db`、`local.goalcal-v2.*` 服务和 8521 端口。`make run` 不会自动加载生产配置。发布前先构建 `frontend/dist`，通过 `/_goalcal/health` 检查 Web 就绪状态。
+生产环境位于 Google Cloud（通过 `make publish` 打包发布，配置见 `/etc/goalcal-trial.env` 与 `/var/lib/goalcal-trial`）。本机 `make run` 使用 `.env`，不会自动加载生产配置。发布前先构建 `frontend/dist`，通过 `/_goalcal/health` 检查 Web 就绪状态。
 
 ## 代码结构
 
 - `frontend/src/`：React 页面、组件、API 客户端、语言与样式；`frontend/src/intro/` 为独立公开官网，不加载应用 API 或 FullCalendar；`frontend/e2e/` 为浏览器测试。
-- `goalcal/auth_proxy.py`：同源认证、静态前端、API 挂载和健康检查。
-- `goalcal/web/`：API DTO、请求校验、幂等、事务、执行会话、提议、撤销及助手。
-- `goalcal/domain/`、`goalcal/agent.py`、`goalcal/llm/`：复用的业务、排期、规划与语言理解。
-- `goalcal/models.py`、`migrations.py`、`storage.py`：SQLite schema 16、迁移和备份。
-- `deploy/`：生成可审查的 launchd/Cloudflare 配置；`tools/web_preview.py`：隔离预览。
-- `app.py`、`routes/`、`goalcal/ui/`：仅保留的 Streamlit 兼容回归代码，生产不启动、不开放旧路由。
+- `goalcal/auth_proxy.py` & `goalcal/web/auth_pages.py`：同源认证页、静态前端、API 挂载、OAuth/Webhook、后台轮询与健康检查。
+- `goalcal/web/`：API DTO、请求校验、幂等、事务、执行会话、执行守卫（`guards.py`）、提议、撤销及助手。
+- `goalcal/domain/`、`goalcal/agent.py`（目标规划与滚动续批）、`goalcal/llm/`：复用的业务、排期、规划与语言理解。
+- `goalcal/models.py`、`migrations.py`、`storage.py`：SQLite schema 17、迁移和备份。
+- `deploy/`：云端发布脚本（`cloud.py` / `cloud_remote.py`）、macOS 打包配置及本机 launchd/Cloudflare 配置生成器；`tools/web_preview.py`：隔离预览。
 - `var/`：运行数据、日志和归档，不进入 Git；正式源码不得再放在此目录。
 
 AI 只输出受校验的意图与计划；数据修改由业务层执行。日历按用户时区展示，数据库时间统一为 UTC。

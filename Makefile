@@ -1,6 +1,12 @@
 PY ?= .venv/bin/python
 
-.PHONY: install run dev frontend test test-python test-frontend e2e eval
+.PHONY: install run dev frontend test test-python test-frontend e2e eval publish server
+
+publish:
+	$(PY) deploy/cloud.py publish
+
+server:
+	$(PY) deploy/cloud.py ssh
 
 install:
 	$(PY) -m pip install -r requirements.lock

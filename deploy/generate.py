@@ -11,10 +11,6 @@ root = Path(__file__).resolve().parents[1]
 default_python = str(root / '.venv' / 'bin' / 'python') if (root / '.venv' / 'bin' / 'python').exists() else sys.executable
 parser = argparse.ArgumentParser()
 parser.add_argument('--local-only', action='store_true', help='Generate app and backup services before a domain is available')
-parser.add_argument('--provider', choices=['cloudflare', 'ngrok'], default='cloudflare')
-parser.add_argument('--ngrok', default=shutil.which('ngrok') or '/opt/homebrew/bin/ngrok')
-parser.add_argument('--ngrok-config', type=Path, default=Path.home() / 'Library/Application Support/ngrok/ngrok.yml')
-parser.add_argument('--ngrok-url')
 parser.add_argument('--domain')
 parser.add_argument('--tunnel-id')
 parser.add_argument('--credentials', type=Path)
@@ -32,7 +28,7 @@ output = args.output_dir.expanduser().resolve()
 output.mkdir(parents=True, exist_ok=True, mode=0o700)
 env_file = args.env_file.expanduser().resolve()
 config = output / 'cloudflared.yml'
-if not args.local_only and args.provider == 'cloudflare':
+if not args.local_only:
     if not args.domain or not re.fullmatch(r'[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', args.domain):
         parser.error('Provide a valid --domain or use --local-only')
     if not args.tunnel_id or not re.fullmatch(r'[a-fA-F0-9-]{36}', args.tunnel_id):
@@ -40,8 +36,11 @@ if not args.local_only and args.provider == 'cloudflare':
     if not args.credentials:
         parser.error('--credentials is required for the tunnel')
     # JSON is valid YAML and avoids quoting/path injection issues.
-    tunnel_cfg = {'tunnel': args.tunnel_id, 'credentials-file': str(args.credentials.expanduser().resolve()),
-        'ingress': [{'hostname': args.domain, 'service': f'http://127.0.0.1:{args.gateway_port}'}, {'service': 'http_status:404'}]}
+    tunnel_cfg = {
+        'tunnel': args.tunnel_id,
+        'credentials-file': str(args.credentials.expanduser().resolve()),
+        'ingress': [{'hostname': args.domain, 'service': f'http://127.0.0.1:{args.gateway_port}'}, {'service': 'http_status:404'}],
+    }
     if args.protocol != 'auto':
         tunnel_cfg['protocol'] = args.protocol
     config.write_text(json.dumps(tunnel_cfg, indent=2))
@@ -49,20 +48,15 @@ services = ('app', 'backup') if args.local_only else ('app', 'tunnel', 'backup')
 for service in services:
     command = [args.python, '-m', 'goalcal.service', service]
     if service == 'tunnel':
-        if args.provider == 'ngrok':
-            if not args.ngrok_config.expanduser().is_file():
-                parser.error('ngrok configuration not found; sign in and configure its authtoken locally first')
-            if args.ngrok_url and not re.fullmatch(r'https://[a-zA-Z0-9.-]+', args.ngrok_url):
-                parser.error('--ngrok-url must be an HTTPS hostname')
-            command += ['--provider', 'ngrok', '--ngrok', args.ngrok,
-                        '--config', str(args.ngrok_config.expanduser().resolve())]
-            if args.ngrok_url:
-                command += ['--url', args.ngrok_url]
-        else:
-            command += ['--cloudflared', args.cloudflared, '--config', str(config)]
-    content = {'Label': f'{args.label_prefix}.{service}', 'ProgramArguments': command,
-               'WorkingDirectory': str(root), 'RunAtLoad': True, 'Umask': 63,
-               'EnvironmentVariables': {'GOALCAL_ENV_FILE': str(env_file)}}
+        command += ['--cloudflared', args.cloudflared, '--config', str(config)]
+    content = {
+        'Label': f'{args.label_prefix}.{service}',
+        'ProgramArguments': command,
+        'WorkingDirectory': str(root),
+        'RunAtLoad': True,
+        'Umask': 63,
+        'EnvironmentVariables': {'GOALCAL_ENV_FILE': str(env_file)},
+    }
     if service == 'backup':
         content['StartCalendarInterval'] = {'Hour': 3, 'Minute': 15}
     else:

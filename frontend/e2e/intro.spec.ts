@@ -6,12 +6,46 @@ test('public intro supports bilingual content, chapter navigation and local demo
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /把长期目标/ })).toBeVisible();
+  await expect(page.locator('.intro-github')).toBeVisible();
+  await expect(page.locator('.intro-github')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal');
+  expect(await page.evaluate(() => {
+    const github = document.querySelector('.intro-github')!.getBoundingClientRect();
+    const lang = document.querySelector('.intro-language')!.getBoundingClientRect();
+    return github.right <= lang.left;
+  })).toBe(true);
+  await expect(page.locator('.hero-macos a')).toBeVisible();
+  await expect(page.locator('.hero-macos a')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
   await expect(page.locator('.hero-product')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const layoutMetrics = await page.evaluate(() => {
+    const layout = document.querySelector('.story-layout')!;
+    const copy = document.querySelector('.story-copy-column')!.getBoundingClientRect();
+    const stickyCol = document.querySelector('.story-sticky-column')!.getBoundingClientRect();
+    const stickyStage = document.querySelector('.story-sticky-stage')!;
+    const featureBox = document.querySelector('.real-feature-visual')!;
+    const featureImg = document.querySelector('.real-feature-visual img')!;
+    return {
+      layoutDisplay: getComputedStyle(layout).display,
+      stickyRightOfCopy: stickyCol.left > copy.left,
+      stickyPosition: getComputedStyle(stickyStage).position,
+      featureOverflow: getComputedStyle(featureBox).overflow,
+      featureObjectPosition: getComputedStyle(featureImg).objectPosition,
+    };
+  });
+  expect(layoutMetrics).toEqual({
+    layoutDisplay: 'grid',
+    stickyRightOfCopy: true,
+    stickyPosition: 'sticky',
+    featureOverflow: 'hidden',
+    featureObjectPosition: '50% 0%',
+  });
 
   await page.locator('.story-progress button').nth(2).click();
   await expect(page.locator('.story-progress button').nth(2)).toHaveAttribute('aria-current', 'step');
   await expect(page.locator('.story-stage-visual img')).toHaveAttribute('src', /story-zh-2/);
+  const stickyTop = await page.locator('.story-sticky-stage').evaluate(el => el.getBoundingClientRect().top);
+  expect(stickyTop).toBeGreaterThanOrEqual(70);
+  expect(stickyTop).toBeLessThanOrEqual(120);
   const step2HeadingTop = await page.locator('#story-2 h3').evaluate(el => el.getBoundingClientRect().top);
   expect(step2HeadingTop).toBeGreaterThan(220);
   expect(step2HeadingTop).toBeLessThan(390);
@@ -20,6 +54,7 @@ test('public intro supports bilingual content, chapter navigation and local demo
     const frame = element.querySelector('.story-visual')!.getBoundingClientRect();
     return Math.abs(image.width - frame.width) < 1;
   })).toBe(true);
+  await expect.poll(() => page.locator('.story-stage-visual img').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
   const scheduleHeight = await page.locator('.story-stage-visual img').evaluate(image => image.getBoundingClientRect().height);
   await page.locator('.story-progress button').nth(3).click();
   await expect(page.locator('.story-stage-visual img')).toHaveAttribute('src', /story-zh-3/);
@@ -50,6 +85,11 @@ test('public intro supports bilingual content, chapter navigation and local demo
   await expect(page.locator('.assistant-feature')).toContainText('GoalCal Assistant.');
   await expect(page.locator('.sync-feature')).not.toContainText('Outlook');
   await expect(page.getByRole('link', { name: 'Get started', exact: true })).toHaveAttribute('href', '/_goalcal/register?next=/app/');
+  await expect(page.locator('.hero-macos a')).toBeVisible();
+  await expect(page.locator('.hero-macos a')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
+  await page.locator('.editions-feature').scrollIntoViewIfNeeded();
+  await expect(page.locator('.editions-feature')).toBeVisible();
+  await expect(page.locator('.edition-panel-local .edition-link')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
   expect(errors).toEqual([]);
 });
 
@@ -58,6 +98,8 @@ test('mobile intro stays readable with reduced motion and keeps the registration
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /把长期目标/ })).toBeVisible();
+  await expect(page.locator('.intro-github')).toBeVisible();
+  await expect(page.locator('.intro-login')).toBeVisible();
   await expect(page.locator('.story-sticky-column')).toBeHidden();
   await expect(page.locator('.story-mobile-visual').first()).toBeVisible();
   expect(await page.locator('.story-mobile-visual').evaluateAll(elements => elements.every(element => {
@@ -71,7 +113,11 @@ test('mobile intro stays readable with reduced motion and keeps the registration
   await expect(page.locator('.reminder-channel-email')).toBeVisible();
   expect(await page.locator('.reminder-showcase').evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(page.locator('.intro-login')).toBeVisible();
+  await expect(page.locator('.intro-github')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.locator('.intro-nav-cta').click();
   await expect(page).toHaveURL(/\/_goalcal\/register/);
-  await expect(page.getByRole('textbox', { name: '邮箱', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Email', exact: true })).toBeVisible();
 });

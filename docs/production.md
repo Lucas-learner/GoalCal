@@ -1,6 +1,24 @@
 # GoalCal Web 生产维护手册
 
-更新：2026-11-30。正式入口 https://goalcal.zhang.sarl。源码工作区为 `/Users/macmini/projects/GoalCal`，应用与备份任务从已验证的发布目录启动。旧版 ngrok 和 `local.goalcal.*` 已退役。
+更新：2026-12-01。正式入口 https://goalcal.zhang.sarl。生产已迁至 Google Cloud，以下本机 launchd 配置保留用于回退参考。
+
+## 当前云端生产
+
+日常发布在 Mac 的项目目录执行 `make publish`。命令测试 Python 与前端、构建前端、打包当前工作区的代码及依赖清单，并上传到云端独立发布目录。未提交的修改也会发布，执行前请查看 `git status`。可先执行 `.venv/bin/python deploy/cloud.py publish --prepare-only` 完成测试和打包。
+
+发布会先安装新版本独立依赖，再短暂停止 Nginx、应用和备份任务，创建数据库快照、执行迁移、切换 systemd 发布路径。新版本本机健康检查通过后恢复公网访问。迁移或启动失败时，在恢复公网前还原数据库快照与旧服务配置。公网恢复后的验收失败会报错并保留当前版本，避免回滚覆盖已接收的新写入。服务和每日备份始终指向同一发布版本。发布日志输出的快照路径应保留。
+
+登录服务器执行 `make server`，退出执行 `exit`。默认先尝试直连 SSH，失败后尝试本机 `127.0.0.1:7897` 代理。强制直连为 `.venv/bin/python deploy/cloud.py ssh --connection direct`，强制代理为 `.venv/bin/python deploy/cloud.py ssh --connection proxy`。公网网站运行独立于此管理连接。
+
+云端常用命令为 `sudo systemctl status goalcal-trial`、`sudo journalctl -u goalcal-trial -n 100 --no-pager`、`sudo systemctl restart goalcal-trial`。SSH 私钥保存在本机 `var/cloud/google/ssh`，应单独安全备份。也可在 Google Cloud 控制台的实例页面使用浏览器 SSH。
+
+- Google Cloud 项目 `goalcal-trial`，实例 `goalcal-trial`，可用区 `us-west1-b`，公网 IP `136.69.187.27`。配置为 e2-micro、10 GB 标准持久磁盘。
+- 正式域名使用 DNS-only A 记录直连云端 Nginx。HTTPS 使用 Let's Encrypt，certbot 定时续期并 reload Nginx。测试域名 `goalcal-cloud.zhang.sarl` 重定向至正式域名。
+- 当前发布为 `/opt/goalcal-releases/20261130T194522Z-5653517`。首次迁移版本保留在 `/opt/goalcal-trial`。后续发布由命令更新应用与备份任务的 systemd drop-in，保留当前及前一个发布目录。生产环境文件为 `/etc/goalcal-trial.env`，数据库和凭据密钥位于 `/var/lib/goalcal-trial`。
+- `goalcal-trial.service` 由 systemd 自动启动、失败重启。`goalcal-backup.timer` 每天北京时间 03:15 执行数据库备份，保留 14 天。证书和系统盘需随服务器恢复流程一起核对。
+- 本机忽略目录 `var/cloud/google` 保存 SSH 密钥、known_hosts 及迁移后异地备份。登录用户为 `goalcaltest`。异地副本目前为迁移后手动保存，日常自动备份保存在云端同一系统盘。
+- 本机三个 `local.goalcal-v2.*` LaunchAgent 已停用自动启动，应用已停止写入。迁移前一致快照位于 `var/production/backups/pre-cloud-migration-20261130T193551242222Z.db`。云端开始接收写入后，回退前必须先停云端写入并取回最新数据库和加密密钥，防止回退丢失新数据。
+- 验收已通过数据库完整性、10 个用户数量核对、2 条日历连接凭据解密、HTTPS 登录、登录后 API 和一次实际 AI 请求。日历远端双向同步及邮件实际投递仍需按使用情况验证。
 
 ## 实例与路径
 
@@ -30,7 +48,7 @@ export GOALCAL_ENV_FILE="$PWD/.env.production"
 .venv/bin/python -m goalcal.admin migrate
 ```
 
-模板中的数据库路径必须改为本机绝对路径。`GOALCAL_ROOT_APP=1` 使首页进入新版，`GOALCAL_OPEN_REGISTRATION=1` 开放邮箱注册。关闭公开注册后，使用邀请码或本机管理员创建账号。`GOALCAL_LEGACY_UI=0` 禁止旧路由；正常 service 命令强制关闭兼容 UI。AI 开关、模型与密钥显式配置；不输出或提交真实环境文件。
+模板中的数据库路径必须改为本机绝对路径。`GOALCAL_ROOT_APP=1` 使首页进入新版，`GOALCAL_OPEN_REGISTRATION=1` 开放邮箱注册。关闭公开注册后，使用邀请码或本机管理员创建账号。AI 开关、模型与密钥显式配置；不输出或提交真实环境文件。
 
 当前已有生产数据，日常升级不重新创建数据库，不从旧 v6 库覆盖新库。
 
@@ -65,7 +83,9 @@ done
 
 应用/隧道异常自动重启；备份登录加载时和每天 03:15 运行，保留 14 天 daily 备份。用户退出 macOS、断电、断网仍会影响可用性。隧道只绑定网关的 loopback 端口。
 
-Cloudflare 隧道监督器每 30 秒读取本机 `127.0.0.1:20241/metrics` 的可用连接数（显式固定 metrics 端口，仅 loopback，不经过系统代理）。连续 180 秒没有可用连接，或探测接口持续失败时，先停止隧道子进程，再退出交由 launchd KeepAlive 重启。首次探测在启动 30 秒后执行，因此冷启动最早约 210 秒才会触发重启；每次重启都有完整宽限期，避免网络未恢复时频繁重启。任一次连接恢复即清零故障计时；部分连接断开但仍有可用连接时不重启。
+生产主机直连 Cloudflare 边缘 TCP 7844 超时时，可在 `.env.production` 设置 `GOALCAL_TUNNEL_EDGE_PROXY_PORT=7897`，让隧道经本机已有的 HTTP CONNECT 代理出站。监督器只监听 loopback，将 Cloudflare HTTP/2 连接转发给代理，TLS 校验仍由 cloudflared 执行。使用此配置时，公网访问依赖该代理运行。恢复直连时，移除变量并重新启动隧道 LaunchAgent。
+
+Cloudflare 隧道监督器每 30 秒请求本机 `127.0.0.1:20241/ready`（仅 loopback，不经过系统代理）。Cloudflare Tunnel 有可用连接时返回 HTTP 200，没有可用连接时返回 HTTP 503。连续 180 秒未就绪或探测失败时，监督器先停止隧道子进程，再退出交由 launchd KeepAlive 重启。首次探测在启动 30 秒后执行，因此冷启动最早约 210 秒才会触发重启；每次重启都有完整宽限期。一次就绪探测成功即清零故障计时。
 
 维护事件写入滚动日志 `var/production/logs/application.log`，搜索 `tunnel_watchdog_` 可查看启动、断线、恢复和自动重启记录。隧道原始输出仍在 `tunnel.log`。此监测处理本机隧道断线，不能在主机关机、退出登录或网络完全中断时保持公网服务，也不替代外部可用性监控。更新监督器代码后执行 `launchctl kickstart -k "gui/$(id -u)/local.goalcal-v2.tunnel"` 即可启用，无需修改 plist 或重启应用。
 

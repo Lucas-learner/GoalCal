@@ -23,7 +23,6 @@ os.environ.update(
     GOALCAL_DB_URL=f'sqlite:///{path}',
     GOALCAL_PRODUCTION='false',
     GOALCAL_GATEWAY_PORT=str(args.port),
-    GOALCAL_UPSTREAM_PORT='8518',
     GOALCAL_ROOT_APP='1',
     GOALCAL_OPEN_REGISTRATION='1' if args.open_registration else '0',
 )

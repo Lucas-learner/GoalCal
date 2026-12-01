@@ -1,11 +1,8 @@
-"""意图/实体解析评测。
+"""意图/实体规则解析评测。
 
 用法：
     python bench/run_eval.py --parser rules
-    python bench/run_eval.py --parser llm
-    python bench/run_eval.py --parser both --out bench/results.csv
-
-输出：逐条结果 + 汇总准确率，直接贴进中期报告第 3 节。
+    python bench/run_eval.py --parser rules --out bench/results_rules.csv
 """
 
 from __future__ import annotations
@@ -20,8 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from goalcal.llm.parser import parse  # noqa: E402
-from goalcal.llm.rules import parse_with_rules  # noqa: E402
+from goalcal.llm.rules import parse_checkin_answer, parse_with_rules  # noqa: E402
 
 CASES = ROOT / "bench" / "cases_intents.jsonl"
 
@@ -84,10 +80,12 @@ def run(parser_name: str, cases: list[dict]) -> list[dict]:
     for case in cases:
         now = datetime.fromisoformat(case["now"])
         context = case.get("context")
-        if parser_name == "rules" and context is None:
-            action = parse_with_rules(case["text"], now).normalized(now)
-        else:
-            action, _ = parse(case["text"], now, use_llm=parser_name == "llm", context=context)
+        action = None
+        if context and context.get("expecting") == "checkin":
+            action = parse_checkin_answer(case["text"], now)
+        if action is None:
+            action = parse_with_rules(case["text"], now)
+        action = action.normalized(now)
         ok, problems = check(case, action)
         rows.append(
             {
@@ -115,27 +113,23 @@ def summarize(rows: list[dict], parser_name: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--parser", choices=["rules", "llm", "both"], default="rules")
+    ap.add_argument("--parser", choices=["rules"], default="rules")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
     cases = load_cases()
-    names = ["rules", "llm"] if args.parser == "both" else [args.parser]
-    all_rows: list[dict] = []
-    for name in names:
-        rows = run(name, cases)
-        for r in rows:
-            r["parser"] = name
-        summarize(rows, name)
-        all_rows.extend(rows)
+    rows = run(args.parser, cases)
+    for r in rows:
+        r["parser"] = args.parser
+    summarize(rows, args.parser)
 
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(all_rows[0].keys()))
+            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
-            writer.writerows(all_rows)
+            writer.writerows(rows)
         print(f"\nwritten: {out}")
 
 

@@ -17,6 +17,17 @@ describe('GoalCal public introduction', () => {
 
     expect(screen.getByRole('heading', { name: /把长期目标/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '开始使用' }).getAttribute('href')).toBe('/_goalcal/register?next=/app/');
+    const navActions = Array.from(container.querySelectorAll('.intro-nav-actions > *'));
+    expect(navActions.map((el) => el.className)).toEqual(['intro-github', 'intro-language', 'intro-login', 'intro-nav-cta']);
+    const navGithub = container.querySelector('.intro-github');
+    expect(navGithub?.getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal');
+    expect(navGithub?.getAttribute('target')).toBe('_blank');
+    expect(navGithub?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(container.querySelector('.hero-macos a')?.getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
+    expect(container.querySelector('.editions-feature')?.textContent).toContain('Web 在线版');
+    expect(container.querySelector('.editions-feature')?.textContent).toContain('macOS 本机版');
+    expect(container.querySelector('.edition-panel-local .edition-link')?.getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
+    expect(screen.getByRole('link', { name: 'macOS 本机版' }).getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
     expect(container.querySelector('.hero-screenshot')?.getAttribute('src')).toContain('hero-zh');
     expect(container.querySelector('.story-input-context')?.textContent).toContain('我要在 8 周内完成人生第一个 10 公里');
     expect(container.querySelector('.intro-manifesto')).not.toBeInTheDocument();
@@ -41,6 +52,11 @@ describe('GoalCal public introduction', () => {
     expect(container.querySelector('.assistant-feature')?.textContent).toContain('GoalCal Assistant.');
     expect(container.querySelector('.assistant-feature')?.textContent).toContain('Draft goals and habits');
     expect(container.querySelector('.reminder-feature')?.textContent).toContain('weekly reviews');
+    expect(container.querySelector('.hero-macos a')?.getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
+    expect(container.querySelector('.editions-feature')?.textContent).toContain('Web App');
+    expect(container.querySelector('.editions-feature')?.textContent).toContain('macOS Native App');
+    expect(container.querySelector('.edition-panel-local .edition-link')?.getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
+    expect(screen.getByRole('link', { name: 'macOS App' }).getAttribute('href')).toBe('https://github.com/Lucas-learner/GoalCal/releases');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

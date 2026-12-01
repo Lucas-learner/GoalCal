@@ -81,7 +81,7 @@ def main():
     # Initialize GoalCal configuration only after the profile and runtime mode are set.
     os.environ.update(
         GOALCAL_DESKTOP="1", GOALCAL_PRODUCTION="0", GOALCAL_ENV_FILE=os.devnull,
-        GOALCAL_DB_URL=f"sqlite:///{directory / 'goalcal.db'}", GOALCAL_LEGACY_UI="0",
+        GOALCAL_DB_URL=f"sqlite:///{directory / 'goalcal.db'}",
         GOALCAL_OPEN_REGISTRATION="0",
     )
     with (directory / ".instance.lock").open("a") as lock:

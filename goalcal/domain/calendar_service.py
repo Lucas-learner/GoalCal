@@ -106,7 +106,7 @@ def find_event(
 
 
 def move_event(session: Session, event: Event, new_start: datetime, tz: str) -> Event:
-    from ..web.legacy import require_idle
+    from ..web.guards import require_idle
     if event.kind == "habit":
         raise ValueError("Edit this session from its habit details")
     require_idle(session, event_id=event.id)
@@ -120,7 +120,7 @@ def move_event(session: Session, event: Event, new_start: datetime, tz: str) -> 
 
 def delete_event(session: Session, event: Event) -> None:
     """硬删事件。scheduled 由未来目标块推导，步骤状态无需回写。"""
-    from ..web.legacy import require_idle
+    from ..web.guards import require_idle
     if event.kind == "habit":
         raise ValueError("Edit this session from its habit details")
     require_idle(session, event_id=event.id)

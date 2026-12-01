@@ -260,8 +260,7 @@ def test_v1_database_gains_user_preferences(tmp_path):
 
 
 def test_agent_scheduling_uses_global_preferences(session, user):
-    from goalcal import agent
-    from goalcal.domain import goals
+    from goalcal.domain import goals, scheduler
 
     goal = goals.create_goal(session, user.id, "Evening project", with_template=False)
     step = goals.add_step(session, goal, "Write draft", est_min=30)
@@ -269,8 +268,15 @@ def test_agent_scheduling_uses_global_preferences(session, user):
     memory.set_preference(session, user.id, "day_end_hour", 24)
     memory.set_preference(session, user.id, "preferred_windows", [[20, 24]])
     now = datetime(2026, 10, 25, 8, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    prefs = memory.get_scheduler_preferences(session, user.id, now=now)
 
-    candidates, _ = agent.propose_for_step(session, user.id, step.id, now, "Asia/Shanghai", days=1)
+    candidates = scheduler.propose(
+        scheduler.Requirement(est_min=step.est_min, energy=step.energy, kind=step.kind),
+        now,
+        [],
+        prefs=prefs,
+        days=1,
+    )
 
     assert candidates
     assert all(candidate.start.hour >= 20 for candidate in candidates)

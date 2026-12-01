@@ -2,7 +2,6 @@
 
 import asyncio
 import re
-from types import SimpleNamespace
 import uuid
 
 import httpx2
@@ -17,7 +16,6 @@ from goalcal.auth_proxy import COOKIE_NAME, app
 
 @pytest.fixture(autouse=True)
 def _isolated_auth_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("GOALCAL_LEGACY_UI", "1")
     path = tmp_path / "auth.db"
     url = f"sqlite:///{path}"
     orig_settings = db.settings
@@ -75,40 +73,6 @@ def test_public_landing_and_authenticated_root_redirect(monkeypatch, tmp_path):
             assert "GoalCal intro" in invalid.text
 
     asyncio.run(scenario())
-
-
-def test_websocket_accepts_public_origin_and_uses_internal_origin(monkeypatch):
-    public = "https://goalcal.example"
-
-    class BrowserSocket:
-        headers = {"origin": public, "host": "goalcal.example"}
-        cookies = {COOKIE_NAME: "valid-test-token"}
-        url = SimpleNamespace(path="/_stcore/stream", query="")
-        scope = {"headers": [(b"host", b"goalcal.example"), (b"origin", public.encode())], "subprotocols": []}
-
-        async def close(self, code):
-            self.close_code = code
-
-    browser = BrowserSocket()
-    assert auth_proxy._browser_websocket_origin(browser)
-    browser.headers = {"origin": "https://attacker.example", "host": "goalcal.example"}
-    assert not auth_proxy._browser_websocket_origin(browser)
-    browser.headers = {"origin": public, "host": "goalcal.example"}
-    monkeypatch.setattr(auth_proxy.auth, "authenticate", lambda token: object())
-    forwarded = {}
-
-    def fake_connect(uri, **kwargs):
-        forwarded["uri"] = uri
-        forwarded["origin"] = kwargs["origin"]
-        raise OSError("end test before network access")
-
-    monkeypatch.setattr(auth_proxy.websockets, "connect", fake_connect)
-    asyncio.run(auth_proxy.proxy_websocket(browser))
-    assert forwarded == {
-        "uri": auth_proxy.UPSTREAM_WS + "/_stcore/stream",
-        "origin": auth_proxy.UPSTREAM_HTTP,
-    }
-    assert browser.close_code == 1011
 
 
 def test_login_cookie_survives_new_client_and_is_revoked_on_logout():
@@ -174,8 +138,9 @@ def test_account_disable_invalidates_existing_cookie():
                 auth.authenticate(token)
             page = await client.get("/_goalcal/login?next=/app/", headers={"Accept": "text/html"})
             assert "action=\"/_goalcal/login\"" in page.text
-            post = await client.post("/_stcore/upload_file", headers={"Origin": "http://127.0.0.1:8512"})
-            assert post.status_code == 401
+            api_resp = await client.get("/api/v1/today")
+            assert api_resp.status_code == 401
+            assert (await client.post("/_stcore/upload_file", headers={"Origin": "http://127.0.0.1:8512"})).status_code == 404
 
     asyncio.run(scenario())
 

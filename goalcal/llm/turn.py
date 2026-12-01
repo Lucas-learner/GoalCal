@@ -229,6 +229,10 @@ def decide(
     try:
         from ..i18n import normalize_lang
         resolved_lang = normalize_lang(lang)
+        raw_subject = dict(dialog_ctx.subject) if isinstance(dialog_ctx.subject, dict) else {}
+        recent_messages = raw_subject.pop("recent_messages", None)
+        if not isinstance(recent_messages, list):
+            recent_messages = None
         payload = {
             "message": text,
             "preferred_language": (
@@ -239,7 +243,7 @@ def decide(
             "dialog": {
                 "kind": dialog_ctx.kind,
                 "stage": dialog_ctx.stage,
-                "subject": dialog_ctx.subject,
+                "subject": raw_subject,
                 "return_to": [entry.get("kind") for entry in dialog_ctx.return_to],
                 "offers": [
                     offer.get("text", "")
@@ -247,7 +251,9 @@ def decide(
                     if offer.get("status", "open") == "open"
                 ],
             },
-            "context": respond.context_snapshot(session, user_id, now, tz),
+            "context": respond.context_snapshot(
+                session, user_id, now, tz, recent_messages=recent_messages
+            ),
         }
     except Exception:  # 上下文装配（DB 查询）失败不是模型故障，不计入熔断
         log.warning("L1 context assembly failed")

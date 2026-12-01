@@ -102,7 +102,7 @@ def test_generate_outline_plan_rejects_short_outline(monkeypatch):
     assert plan_mod.generate_outline_plan("复习IBA6104", NOW.date(), today=NOW.date()) is None
 
 
-def test_create_goal_with_llm_outline_stores_first_batch_only(session, user, monkeypatch):
+def test_prepare_goal_draft_with_llm_outline_stores_first_batch_only(session, user, monkeypatch):
     from datetime import date
 
     monkeypatch.setattr(plan_mod, "settings", SimpleNamespace(llm_enabled=True))
@@ -112,118 +112,61 @@ def test_create_goal_with_llm_outline_stores_first_batch_only(session, user, mon
         title="复习IBA6104", raw="复习IBA6104",
         deadline=date(2026, 10, 29), complexity="simple",
     )
-    goal, source = agent.create_goal_from_brief(session, user.id, brief, NOW, TZ)
+    draft = agent.prepare_goal_draft(session, user.id, brief, NOW, TZ)
 
-    assert source == "llm"
-    assert goal_svc.outline_phases(goal) == ["范围与诊断", "第一轮复习", "练习与错题", "模拟与查漏"]
-    assert len(goal.steps) == 6
-    assert {s.milestone for s in goal.steps} == {"范围与诊断", "第一轮复习"}
+    assert draft.source == "llm"
+    assert draft.outline == ["范围与诊断", "第一轮复习", "练习与错题", "模拟与查漏"]
+    assert len(draft.step_defs) == 6
+    assert {s["milestone"] for s in draft.step_defs} == {"范围与诊断", "第一轮复习"}
 
 
-def test_create_goal_template_fallback_also_rolls(session, user):
+def test_prepare_goal_draft_template_fallback_also_rolls(session, user):
     from datetime import date
 
     brief = planner.GoalBrief(
         title="复习IBA6104", raw="复习IBA6104",
         deadline=date(2026, 10, 29), complexity="simple",
     )
-    goal, source = agent.create_goal_from_brief(session, user.id, brief, NOW, TZ)
+    draft = agent.prepare_goal_draft(session, user.id, brief, NOW, TZ)
 
-    assert source == "template"
-    assert goal.template_key == "exam"
-    assert goal_svc.outline_phases(goal) == ["Scope & diagnosis", "First-pass review", "Practice & error log", "Mock & gap check"]
-    assert len(goal.steps) == 2
-    assert {s.milestone for s in goal.steps} == {"Scope & diagnosis"}
+    assert draft.source == "exam"
+    assert draft.outline == ["Scope & diagnosis", "First-pass review", "Practice & error log", "Mock & gap check"]
+    assert len(draft.step_defs) == 2
+    assert {s["milestone"] for s in draft.step_defs} == {"Scope & diagnosis"}
 
 
 # ------------------------------------------------------------ 自动细化：剩余步骤不足
 
 
-def test_auto_refine_appends_next_batch_after_logging_progress(session, user):
+def test_plan_and_apply_refill_appends_next_batch_after_completing_step(session, user):
     goal = goal_svc.create_goal(
         session, user.id, "Publish my first short video",
         deadline=NOW.date() + timedelta(days=30),
     )
     first = sorted(goal.steps, key=lambda s: s.seq)[0]
+    defs = agent.plan_refill(session, user.id, goal, NOW, use_llm=False, completing=first)
+    goal_svc.complete_step(session, first)
+    note = agent.apply_refill(session, user.id, goal, NOW, defs)
 
-    reply = agent.handle(session, user.id, f"完成了{first.title}", NOW, TZ)
-
-    assert reply.action.intent == "log_progress"
     session.refresh(goal)
     assert len(goal.steps) == 5  # 首批 2 步 + 模板续批 3 步（Script & storyboard）
     assert "Script & storyboard" in {s.milestone for s in goal.steps}
-    assert "added" in reply.text
+    assert "added" in note
     rows = _refined_rows(session)
     assert len(rows) == 1
     assert json.loads(rows[0].payload)["auto"] is True
 
 
-def test_auto_refine_does_nothing_while_two_steps_pending(session, user):
+def test_plan_refill_does_nothing_while_two_steps_pending(session, user):
     goal = _goal_with_defs(
         session, user, [("M", "步骤一", 30), ("M", "步骤二", 30), ("M", "步骤三", 30)]
     )
 
-    note = agent.auto_refine_if_low(session, user.id, goal, NOW)
+    defs = agent.plan_refill(session, user.id, goal, NOW, use_llm=False)
 
-    assert note == ""
+    assert defs == []
     assert len(goal.steps) == 3
     assert _refined_rows(session) == []
-
-
-def test_schedule_step_refines_when_no_pending_steps(session, user):
-    goal = goal_svc.create_goal(
-        session, user.id, "Publish my first short video",
-        deadline=NOW.date() + timedelta(days=30),
-    )
-    for s in list(goal.steps):
-        goal_svc.complete_step(session, s)
-    session.refresh(goal)
-    assert goal.status == "active"  # 大纲后续阶段还没拆，不能提前判完成
-    assert goal_svc.next_step(goal) is None
-
-    reply = agent.handle(session, user.id, "帮我安排下一步", NOW, TZ)
-
-    # 没有待办步骤时自动补下一批（模板续批 3 步），并给出候选时段
-    assert reply.step_id is not None
-    assert 1 <= len(reply.candidates) <= 6
-    assert "added" in reply.text
-    session.refresh(goal)
-    assert len(goal.steps) == 5
-    rows = _refined_rows(session)
-    assert len(rows) == 1 and json.loads(rows[0].payload)["auto"] is True
-
-
-# ------------------------------------------------------------ 指令触发细化
-
-
-def test_refine_command_splits_the_next_step(session, user):
-    goal = _goal_with_defs(session, user, [("M", "写脚本", 60), ("M", "画分镜", 45)])
-    step = sorted(goal.steps, key=lambda s: s.seq)[0]
-
-    reply = agent.handle(session, user.id, "下一步拆细一点", NOW, TZ)
-
-    assert reply.action.intent == "refine_steps"
-    session.refresh(goal)
-    assert len(goal.steps) == 4  # 规则降级：5 分钟启动 + 先完成一半
-    starter = sorted(goal.steps, key=lambda s: s.seq)[0]
-    assert starter.id != step.id and starter.est_min == 5
-    assert session.get(Step, step.id).status == "todo"  # 原步骤保留
-    assert "split" in reply.text
-    rows = _refined_rows(session)
-    assert len(rows) == 1
-    assert rows[0].step_id == step.id
-    assert json.loads(rows[0].payload)["auto"] is False
-
-
-def test_refine_command_targets_the_named_step(session, user):
-    goal = _goal_with_defs(session, user, [("M", "写脚本", 60), ("M", "画分镜", 45)])
-    storyboard = sorted(goal.steps, key=lambda s: s.seq)[1]
-
-    reply = agent.handle(session, user.id, "把画分镜拆细一点", NOW, TZ)
-
-    assert reply.action.intent == "refine_steps"
-    starter = sorted(goal.steps, key=lambda s: s.seq)[1]
-    assert starter.est_min == 5 and starter.id != storyboard.id
 
 
 # ------------------------------------------------------------ refine_upcoming：LLM 与模板
@@ -349,12 +292,8 @@ def test_phase_stall_flagged_after_two_batches_in_same_phase(session, user, monk
     assert captured["phase_stall"] == {"phase": "A", "batches": 2}
 
 
-def test_log_progress_refills_via_llm_before_write(session, user, monkeypatch):
-    """回归：完成步骤触发续批时，LLM 规划必须先于写库。
-
-    此前顺序反了（先 complete_step 再 auto_refine_if_low），写事务守卫拒绝
-    LLM 调用，非模板目标只能拿到 "Define the next action for X" 占位步骤。
-    """
+def test_plan_refill_via_llm_before_write(session, user, monkeypatch):
+    """完成步骤触发续批时，plan_refill 必须在写库前只读规划，再由 apply_refill 落库。"""
     goal = _goal_with_defs(session, user, [("A", "唯一待办步骤", 30)], outline=["A", "B"])
     payload = {
         "steps": [
@@ -365,9 +304,12 @@ def test_log_progress_refills_via_llm_before_write(session, user, monkeypatch):
     monkeypatch.setattr(refine, "settings", SimpleNamespace(llm_enabled=True))
     monkeypatch.setattr(refine, "plan_client", lambda: _FakeClient(payload))
 
-    reply = agent.handle(session, user.id, "完成了唯一待办步骤", NOW, TZ)
+    step = goal.steps[0]
+    defs = agent.plan_refill(session, user.id, goal, NOW, use_llm=True, completing=step)
+    goal_svc.complete_step(session, step)
+    note = agent.apply_refill(session, user.id, goal, NOW, defs)
 
-    assert reply.action.intent == "log_progress"
+    assert "added" in note
     session.refresh(goal)
     titles = {s.title for s in goal.steps}
     assert {"下一阶段第一步", "下一阶段第二步"} <= titles

@@ -12,18 +12,15 @@ from .config import ROOT
 from .db import init_db
 from .storage import database_path, backup
 from .logging_setup import configure_logging
+from .tunnel_edge_proxy import edge_proxy_arguments
 from .tunnel_watchdog import METRICS_ADDRESS, TunnelWatchdog
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('service', choices=['app', 'tunnel', 'backup'])
-    parser.add_argument('--provider', choices=['cloudflare', 'ngrok'], default='cloudflare')
     parser.add_argument('--cloudflared')
-    parser.add_argument('--ngrok')
-    parser.add_argument('--url')
     parser.add_argument('--config')
-    parser.add_argument('--legacy-ui', action='store_true', help='Enable the retained Streamlit compatibility UI (local regression only)')
     args = parser.parse_args()
     configure_logging()
     if args.service == 'backup':
@@ -33,35 +30,31 @@ def main():
         return
     if args.service == 'app':
         init_db()  # fail before binding port if migration fails
-        upstream_port = os.getenv('GOALCAL_UPSTREAM_PORT', '8518')
         gateway_port = os.getenv('GOALCAL_GATEWAY_PORT', '8517')
-        os.environ['GOALCAL_LEGACY_UI'] = '1' if args.legacy_ui else '0'
         commands = [
             ('gateway', [sys.executable, '-m', 'uvicorn', 'goalcal.auth_proxy:app',
                          '--host', '127.0.0.1', '--port', gateway_port,
                          '--proxy-headers', '--forwarded-allow-ips', '127.0.0.1',
                          '--no-access-log', '--log-level', 'warning']),
         ]
-        if args.legacy_ui:
-            commands.insert(0, ('streamlit', [sys.executable, '-m', 'streamlit', 'run', str(ROOT / 'app.py'),
-                                            '--server.address=127.0.0.1', f'--server.port={upstream_port}',
-                                            '--server.enableXsrfProtection=true']))
-    elif args.provider == 'ngrok':
-        if not args.ngrok or not args.config:
-            parser.error('ngrok requires --ngrok and --config')
-        gateway_port = os.getenv('GOALCAL_GATEWAY_PORT', '8517')
-        command = [args.ngrok, 'http', f'http://127.0.0.1:{gateway_port}',
-                   '--config', args.config, '--inspect=false',
-                   '--log', 'stdout', '--log-format', 'json', '--log-level', 'warn']
-        if args.url:
-            command += ['--url', args.url]
-        commands = [('tunnel', command)]
     else:
         if not args.cloudflared or not args.config:
             parser.error('Cloudflare requires --cloudflared and --config')
         commands = [('tunnel', [args.cloudflared, 'tunnel', '--config', args.config,
                                 '--metrics', METRICS_ADDRESS, 'run'])]
     path = database_path().parent / 'logs' / f'{args.service}.log'
+    cloudflare_tunnel = args.service == 'tunnel'
+    proxy_port = os.getenv('GOALCAL_TUNNEL_EDGE_PROXY_PORT')
+    if cloudflare_tunnel and proxy_port:
+        with edge_proxy_arguments(int(proxy_port)) as proxy_arguments:
+            command = commands[0][1]
+            command[-1:-1] = proxy_arguments
+            supervise(commands, path, cloudflare_tunnel)
+    else:
+        supervise(commands, path, cloudflare_tunnel)
+
+
+def supervise(commands, path, cloudflare_tunnel):
     handler = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=5)
     log = logging.getLogger('service_output'); log.addHandler(handler); log.setLevel(logging.INFO)
     children = [
@@ -89,7 +82,7 @@ def main():
     for thread in threads:
         thread.start()
     watchdog = (TunnelWatchdog(logging.getLogger('goalcal.maintenance'))
-                if args.service == 'tunnel' and args.provider == 'cloudflare' else None)
+                if cloudflare_tunnel else None)
     failed = False
     try:
         while not stopping and all(child.poll() is None for _, child in children):

@@ -1,7 +1,7 @@
 # GoalCal 待办清单（TODO）
 
-> 更新日期：2026-11-26
-> 当前已上线版本：中英文公开官网介绍页 + 主动提醒阶段 0/1 + 自助密码重置 + AI 阶段提示 + 多目标全局每周平衡排期 Phase 1（`goalcal.zhang.sarl` / Cloudflare Tunnel `goalcal-v2` / 正式数据库 `var/production/goalcal.db` Schema `v16`）
+> 更新日期：2026-12-01
+> 当前已上线版本：中英文公开官网介绍页 + 主动提醒阶段 0/1 + 自助密码重置 + AI 阶段提示 + 多目标全局每周平衡排期 Phase 1 + 管理后台与 macOS 本机版（`goalcal.zhang.sarl` / Google Cloud `goalcal-trial` / Schema `v17`）
 
 ---
 

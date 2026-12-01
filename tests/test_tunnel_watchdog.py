@@ -1,5 +1,6 @@
 import logging
 from io import BytesIO
+from urllib.error import HTTPError
 
 import pytest
 
@@ -52,20 +53,17 @@ def test_failed_probe_also_triggers_recovery_without_leaking_error(caplog):
     assert 'sensitive details' not in caplog.text
 
 
-@pytest.mark.parametrize('metrics,expected', [
-    ('# HELP metric\ncloudflared_tunnel_ha_connections 4\n', True),
-    ('cloudflared_tunnel_ha_connections 1\n', True),
-    ('cloudflared_tunnel_ha_connections 0\n', False),
-    ('cloudflared_tunnel_ha_connections NaN\n', False),
-    ('cloudflared_tunnel_ha_connections +Inf\n', False),
-    ('other_metric 4\n', False),
-])
-def test_probe_reads_connection_count_without_proxy(monkeypatch, metrics, expected):
+@pytest.mark.parametrize('status,expected', [(200, True), (503, False)])
+def test_probe_checks_readiness_without_proxy(monkeypatch, status, expected):
     class Opener:
         def open(self, url, timeout):
-            assert url == 'http://127.0.0.1:20241/metrics'
+            assert url == 'http://127.0.0.1:20241/ready'
             assert timeout == 3
-            return BytesIO(metrics.encode())
+            response = BytesIO()
+            if status == 503:
+                raise HTTPError(url, status, 'Service Unavailable', {}, response)
+            response.status = status
+            return response
     def build(handler):
         assert handler.proxies == {}
         return Opener()

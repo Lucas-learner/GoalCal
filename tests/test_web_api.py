@@ -28,7 +28,6 @@ def test_web_readiness_and_retired_legacy_routes(accounts, tmp_path, monkeypatch
     from goalcal import config
     monkeypatch.setattr(config, 'ROOT', tmp_path)
     monkeypatch.setenv('GOALCAL_ROOT_APP', '1')
-    monkeypatch.delenv('GOALCAL_LEGACY_UI', raising=False)
 
     async def run():
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN) as c:
@@ -193,6 +192,18 @@ def test_assistant_reference_switch_and_version(accounts):
     assert '跑步' in c.json()['messages'][-1]['content']
     assert c.json()['operation_id']
     assert request(tokens[1],'GET','/assistant').json()['messages']==[]
+
+
+def test_assistant_followup_goal_with_resume_keyword_schedules_instead_of_resuming(accounts):
+    _,tokens=accounts; _,s1=seed(tokens[0]); _,s2=seed(tokens[0],'恢复跑步');availability(tokens[0])
+    a=request(tokens[0],'POST','/assistant/turns',{'text':'帮雅思备考找明晚的时间','version':'0'})
+    assert a.status_code==200,a.text
+    assert a.json()['proposal']['step_id']==s1
+    b=request(tokens[0],'POST','/assistant/turns',{'text':'那恢复跑步呢','version':a.json()['version']})
+    assert b.status_code==200,b.text
+    assert b.json()['proposal'] is not None
+    assert b.json()['proposal']['step_id']==s2
+    assert '没有已暂停的目标' not in b.json()['messages'][-1]['content']
 
 
 def test_ambiguous_goal_does_not_write(accounts):

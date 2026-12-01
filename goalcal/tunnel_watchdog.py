@@ -1,6 +1,6 @@
 """Local Cloudflare connection watchdog; never relies on the public DNS/proxy."""
-import math
 import time
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
 
@@ -10,14 +10,14 @@ METRICS_ADDRESS = '127.0.0.1:20241'
 def tunnel_connected():
     # macOS/system proxies must not intercept the loopback probe.
     opener = build_opener(ProxyHandler({}))
-    with opener.open(f'http://{METRICS_ADDRESS}/metrics', timeout=3) as response:
-        metrics = response.read(1_000_000).decode('utf-8')
-    for line in metrics.splitlines():
-        fields = line.split()
-        if len(fields) >= 2 and fields[0] == 'cloudflared_tunnel_ha_connections':
-            count = float(fields[1])
-            return math.isfinite(count) and count > 0
-    return False
+    try:
+        with opener.open(f'http://{METRICS_ADDRESS}/ready', timeout=3) as response:
+            return response.status == 200
+    except HTTPError as error:
+        error.close()
+        if error.code == 503:
+            return False
+        raise
 
 
 class TunnelWatchdog:

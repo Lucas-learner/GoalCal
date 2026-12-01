@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 from sqlalchemy import select, update, delete
-from goalcal import auth, db, tenancy, quota, agent
+from goalcal import auth, db, tenancy, quota
 from goalcal.domain import goals, calendar_service as cal, ics_import
 from goalcal.models import Goal, Step, Event, Checkin, StateLog, Interaction, RescheduleLog
 from goalcal.storage import connect, backup, restore
@@ -91,11 +91,8 @@ def test_scoped_reads_bulk_writes_and_forged_ids(accounts):
             assert s.get(cls, id_) is None
         for cls in (Goal, Step, Event, Checkin, StateLog, Interaction, RescheduleLog):
             assert len(list(s.scalars(select(cls)))) == 1 if cls != Step else len(list(s.scalars(select(cls)))) >= 1
-        assert agent.propose_for_step(s, ids[0], other[1], local_now('Asia/Shanghai'), 'Asia/Shanghai') == ([], None)
         assert s.execute(update(Event).where(Event.id == other[2]).values(title='hacked')).rowcount == 0
         assert s.execute(delete(Checkin).where(Checkin.step_id == other[1])).rowcount == 0
-        result = agent.accept_batch(s, ids[0], [{'step_id': other[1]}], local_now('Asia/Shanghai'), 'Asia/Shanghai')
-        assert 'nothing' in result
     with pytest.raises(tenancy.AccessDenied), tenancy.session_scope(tokens[0]) as s:
         s.add(Checkin(step_id=own[1], event_id=other[2]))
         s.flush()
@@ -197,19 +194,6 @@ def test_llm_usage_above_former_cap_and_write_transaction_skip(accounts, monkeyp
     assert len(called) == 2
 
 
-def test_tenant_timezone_reaches_parser(accounts, monkeypatch):
-    from goalcal.llm import parser
-    from zoneinfo import ZoneInfo
-    captured = []
-    class Client:
-        def complete_json(self, system, user):
-            captured.append(system)
-            return {'intent': 'chat'}
-    monkeypatch.setattr(parser, 'LLMClient', Client)
-    parser._parse_with_llm('hello', datetime(2026, 10, 23, 9, tzinfo=ZoneInfo('America/New_York')))
-    assert 'America/New_York' in captured[0]
-
-
 def test_legacy_migration_preserves_unclaimed_data(tmp_path):
     from sqlalchemy import create_engine
     from goalcal.migrations import migrate, VERSION
@@ -225,26 +209,6 @@ def test_legacy_migration_preserves_unclaimed_data(tmp_path):
         assert con.execute('SELECT name,username,password_hash FROM users').fetchone() == ('demo', None, None)
     assert list((tmp_path / 'backups').glob('pre-migration-*.db'))
     engine.dispose()
-
-
-def test_forged_checkin_context_cannot_change_other_user(accounts):
-    own = populate(accounts[2][0]); other = populate(accounts[2][1])
-    from goalcal.agent import CheckinContext
-    ctx = CheckinContext(event_ids=[other[2]], stage='outcome')
-    with tenancy.session_scope(accounts[2][0]) as s:
-        agent.continue_checkin(s, accounts[1][0], ctx, 'done', local_now('Asia/Shanghai'))
-    with tenancy.session_scope(accounts[2][1]) as s:
-        assert s.get(Step, other[1]).status == 'todo'
-        assert s.get(Event, other[2]).status == 'planned'
-
-
-def test_calendar_callback_uses_account_zone_not_browser_zone():
-    from goalcal.ui.calendar_view import calendar_wall_time
-    from goalcal.timeutil import as_utc_naive
-    value = calendar_wall_time('2026-10-23T09:00:00Z', 'Asia/Shanghai')
-    assert as_utc_naive(value, 'Asia/Shanghai') == datetime(2026, 10, 23, 1)
-    value = calendar_wall_time('2026-10-23T09:00:00Z', 'America/New_York')
-    assert as_utc_naive(value, 'America/New_York') == datetime(2026, 10, 23, 13)
 
 
 def test_legacy_import_remaps_references(accounts, tmp_path):

@@ -12,7 +12,7 @@ from ..i18n import normalize_lang, pick
 from ..models import Goal, Event, Step
 from ..dialog import DialogContext
 from ..llm import turn as turn_engine
-from ..llm.rules import parse_with_rules, NO_SCHEDULE, ADVICE_QUESTION, QUERY_MARKERS
+from ..llm.rules import parse_with_rules, NO_SCHEDULE, ADVICE_QUESTION, QUERY_MARKERS, RESUME_GOAL_MARKERS
 from ..llm.router import turn_client
 from ..llm.natdate import extract_time, extract_window, has_explicit_clock
 from .transport_models import WebThread
@@ -590,6 +590,12 @@ def turn(svc, body):
             if decision:
                 action = turn_engine.to_action(decision, text, local)
             action = action.normalized(local)
+            if action.intent == 'resume_goal' and named:
+                stripped = text
+                for g in named:
+                    stripped = re.sub(re.escape(g.title), ' ', stripped, flags=re.I)
+                if not RESUME_GOAL_MARKERS.search(stripped):
+                    action.intent = 'chat'
             target = action.target or action.progress_target
             if not named and target:
                 named = [g for g in goals if g.title.casefold() == target.casefold()]
