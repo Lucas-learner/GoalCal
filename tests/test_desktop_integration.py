@@ -72,9 +72,15 @@ def test_google_oauth_desktop_system_browser_callback(monkeypatch, tmp_path, iso
 
 
 def test_hosted_ai_token_boundary_and_quota(monkeypatch, isolated):
+    import re
+    from goalcal import mailer
+
     monkeypatch.setattr(hosted_ai, "settings", replace(hosted_ai.settings, production=True, llm_enabled=True, llm_api_key="server-only"))
     monkeypatch.setenv("GOALCAL_DESKTOP_AI_ENABLED", "1")
     monkeypatch.setenv("GOALCAL_DESKTOP_AI_DAILY_LIMIT", "1")
+    sent = []
+    monkeypatch.setattr(mailer, "smtp_capabilities", lambda: {"configured": True, "from_address": "noreply@goalcal.example"})
+    monkeypatch.setattr(mailer, "send_email", lambda **kwargs: sent.append(kwargs))
     called = []
 
     def complete(self, system, user, temperature, as_json, max_tokens):
@@ -84,9 +90,13 @@ def test_hosted_ai_token_boundary_and_quota(monkeypatch, isolated):
     monkeypatch.setattr(LLMClient, "complete", complete)
     with TestClient(app, base_url="https://example.test") as service:
         path = "/_goalcal/desktop-ai/"
-        body = {"username": "desktop_user", "password": "test-password"}
-        assert service.post(path + "login", json=body, headers={"Origin": "https://other.test"}).status_code == 403
-        login = service.post(path + "login", json=body)
+        assert service.post(path + "send-code", json={"email": "desktop@example.test"}, headers={"Origin": "https://other.test"}).status_code == 403
+        send_resp = service.post(path + "send-code", json={"email": "desktop@example.test"})
+        assert send_resp.status_code == 200 and send_resp.json()["ok"] is True
+        code = re.search(r"\b(\d{6})\b", sent[0]["text_body"]).group(1)
+
+        assert service.post(path + "verify-code", json={"email": "desktop@example.test", "code": "000000" if code != "000000" else "999999"}).status_code == 401
+        login = service.post(path + "verify-code", json={"email": "desktop@example.test", "code": code, "tz": "Asia/Shanghai"})
         assert login.status_code == 200 and login.json()["available"]
         assert login.json()["email"] == "desktop@example.test"
         wire_token = login.json()["token"]
@@ -123,7 +133,8 @@ def test_desktop_ai_switch_and_outage(monkeypatch, isolated):
         if not online:
             raise desktop_account.HostedError("offline")
         return {
-            "login": {"username": "desktop_user", "email": "desktop@example.test", "token": "remote-account-token", "available": True},
+            "send-code": {"ok": True, "email": "desktop@example.test", "expires_in": 600, "cooldown": 60},
+            "verify-code": {"username": "desktop_user", "email": "desktop@example.test", "token": "remote-account-token", "available": True},
             "status": {"available": True, "email": "desktop@example.test"},
             "complete": {"content": "managed reply"},
             "logout": {"ok": True},
@@ -141,7 +152,9 @@ def test_desktop_ai_switch_and_outage(monkeypatch, isolated):
     with TestClient(app, base_url=origin, cookies={"goalcal_session": local_token}) as desktop_view:
         path = "/api/v1/desktop/account"
         headers = {"Origin": origin, "Idempotency-Key": "desktop-test-id"}
-        login = desktop_view.post(path, json={"username": "desktop_user", "password": "test-password"}, headers=headers)
+        send_resp = desktop_view.post(path + "/send-code", json={"email": "desktop@example.test"}, headers=headers)
+        assert send_resp.status_code == 200 and send_resp.json()["ok"] is True
+        login = desktop_view.post(path, json={"email": "desktop@example.test", "code": "123456", "tz": "Asia/Shanghai"}, headers=headers)
         assert login.json() == {"username": "desktop_user", "email": "desktop@example.test", "mode": "managed", "status": "available"}
         assert desktop_view.get(path).json() == {"username": "desktop_user", "email": "desktop@example.test", "mode": "managed", "status": "available"}
         assert not desktop_view.get("/api/v1/me").json()["desktop_setup_required"]

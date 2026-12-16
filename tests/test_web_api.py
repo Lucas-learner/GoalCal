@@ -274,10 +274,10 @@ def test_gzip_compresses_large_api_and_auth_responses(accounts):
     _, tokens = accounts
     async def check():
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN) as c:
-            reg = await c.get('/_goalcal/register', headers={'Accept-Encoding': 'gzip'})
-            assert reg.status_code == 200
-            assert reg.headers.get('content-encoding') == 'gzip'
-            assert 'accept-encoding' in reg.headers.get('vary', '').lower()
+            login_page = await c.get('/_goalcal/login', headers={'Accept-Encoding': 'gzip'})
+            assert login_page.status_code == 200
+            assert login_page.headers.get('content-encoding') == 'gzip'
+            assert 'accept-encoding' in login_page.headers.get('vary', '').lower()
             assert (await c.head('/_goalcal/health')).status_code in {200, 503}
             c.cookies.set('goalcal_session', tokens[0])
             today = await c.get('/api/v1/today', headers={'Accept-Encoding': 'gzip'})
@@ -325,17 +325,16 @@ def test_assistant_recurring_action_opens_habit_draft_without_creating_it(accoun
 
 def test_new_login_return_is_bounded(accounts):
     import re
-    from goalcal.models import User
-    with db.new_session() as s:
-        name=s.get(User,accounts[0][0]).username
     async def run():
-        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),base_url=ORIGIN) as c:
-            for target, expected in [('/app/', '/app/'), ('https://evil.test', '/')]:
-                form=await c.get('/_goalcal/login?next=/app/')
-                csrf=re.search(r'name="csrf" value="([^"]+)"', form.text).group(1)
-                response=await c.post('/_goalcal/login',data={'username':name,'password':PASSWORD,'csrf':csrf,'next':target},headers={'Origin':ORIGIN})
-                assert response.status_code==303
-                assert response.headers['location']==expected
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN) as c:
+            for idx, (target, expected) in enumerate([('/app/', '/app/'), ('https://evil.test', '/')]):
+                email = f'bounded_{idx}_{uuid.uuid4().hex[:8]}@example.com'
+                form = await c.get('/_goalcal/login?next=/app/')
+                csrf = re.search(r'name="csrf" value="([^"]+)"', form.text).group(1)
+                _, code, _ = auth.request_login_code(email)
+                response = await c.post('/_goalcal/login', data={'email': email, 'code': code, 'csrf': csrf, 'next': target}, headers={'Origin': ORIGIN})
+                assert response.status_code == 303
+                assert response.headers['location'] == expected
     asyncio.run(run())
 
 
@@ -346,10 +345,10 @@ def test_app_login_page_matches_new_shell_and_logout_returns(accounts):
             assert page.status_code == 200
             assert 'class="brand-mark"' in page.text
             assert '📅' not in page.text
-            assert 'href="/_goalcal/register?next=/app/"' in page.text
-            reg = await c.get('/_goalcal/register?next=/app/')
-            assert reg.status_code == 200
-            assert 'name="next" value="/app/"' in reg.text
+            assert 'id="otp-email"' in page.text
+            reg = await c.get('/_goalcal/register?next=/app/', follow_redirects=False)
+            assert reg.status_code == 302
+            assert reg.headers['location'] == '/_goalcal/login?next=/app/'
             out = await c.post('/_goalcal/logout?next=/app/', headers={'Origin': ORIGIN})
             assert out.status_code == 303
             assert out.headers['location'] == '/_goalcal/login?next=/app/'
@@ -550,9 +549,11 @@ def test_root_app_redirects_root_to_app_and_trusts_local_forwarded_proto(account
             assert landing.status_code == 200
             assert 'name="next" value="/app/"' in landing.text
             csrf = re.search(r'name="csrf" value="([^"]+)"', landing.text).group(1)
+            email = f'{name}@example.com'
+            _, code, _ = auth.request_login_code(email)
             logged_in = await c.post(
                 '/_goalcal/login',
-                data={'username': name, 'password': PASSWORD, 'csrf': csrf, 'next': '/app/'},
+                data={'email': email, 'code': code, 'csrf': csrf, 'next': '/app/'},
                 headers={'Origin': 'https://goalcal.zhang.sarl', 'X-Forwarded-Proto': 'https'},
                 follow_redirects=False,
             )
@@ -590,70 +591,30 @@ def test_root_app_redirects_root_to_app_and_trusts_local_forwarded_proto(account
 
 def test_open_registration_requires_unique_email_and_allows_email_login(accounts, monkeypatch):
     import re
-    monkeypatch.setenv('GOALCAL_OPEN_REGISTRATION', '1')
     monkeypatch.setenv('GOALCAL_ROOT_APP', '1')
 
     async def run():
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url='https://goalcal.zhang.sarl') as c:
             login_page = await c.get('/_goalcal/login?next=/app/', headers={'Accept': 'text/html', 'X-Forwarded-Proto': 'https'})
-            assert 'Username or email' in login_page.text
+            assert 'Sign in with email' in login_page.text
+            assert 'name="email"' in login_page.text
+            assert 'name="invitation"' not in login_page.text
+            assert 'type="password"' not in login_page.text
+            csrf = re.search(r'name="csrf" value="([^"]+)"', login_page.text).group(1)
 
-            reg_page = await c.get('/_goalcal/register?next=/app/')
-            assert reg_page.status_code == 200
-            assert 'name="email"' in reg_page.text
-            assert 'name="invitation"' not in reg_page.text
-            csrf = re.search(r'name="csrf" value="([^"]+)"', reg_page.text).group(1)
+            bad_email = await c.post(
+                '/_goalcal/login-code/send',
+                json={'email': 'not-an-email', 'csrf': csrf},
+                headers={'Origin': 'https://goalcal.zhang.sarl'},
+            )
+            assert bad_email.status_code == 400
+            assert 'Please enter a valid email address.' in bad_email.json()['error']
 
-            bad_email = await c.post('/_goalcal/register', data={
-                'username': 'email_user_1',
-                'email': 'not-an-email',
-                'password': PASSWORD,
-                'tz': 'Asia/Shanghai',
-                'csrf': csrf,
-                'next': '/app/',
-            }, headers={'Origin': 'https://goalcal.zhang.sarl'})
-            assert 'Please enter a valid email address.' in bad_email.text
-            csrf = re.search(r'name="csrf" value="([^"]+)"', bad_email.text).group(1)
-
-            bad_pw = await c.post('/_goalcal/register', data={
-                'username': 'email_user_1',
-                'email': 'Alice.Test@Example.COM',
-                'password': '12345',
-                'tz': 'Asia/Shanghai',
-                'csrf': csrf,
-                'next': '/app/',
-            }, headers={'Origin': 'https://goalcal.zhang.sarl'})
-            assert 'Password must be 6–256 characters.' in bad_pw.text
-            csrf = re.search(r'name="csrf" value="([^"]+)"', bad_pw.text).group(1)
-
-            ok_reg = await c.post('/_goalcal/register', data={
-                'username': 'email_user_1',
-                'email': 'Alice.Test@Example.COM',
-                'password': 'abc123',
-                'tz': 'Asia/Shanghai',
-                'csrf': csrf,
-                'next': '/app/',
-            }, headers={'Origin': 'https://goalcal.zhang.sarl'})
-            assert 'Account created. Please log in.' in ok_reg.text
-
-            dup_page = await c.get('/_goalcal/register?next=/app/')
-            csrf_dup = re.search(r'name="csrf" value="([^"]+)"', dup_page.text).group(1)
-            dup_email = await c.post('/_goalcal/register', data={
-                'username': 'email_user_2',
-                'email': 'alice.test@example.com',
-                'password': 'abc123',
-                'tz': 'Asia/Shanghai',
-                'csrf': csrf_dup,
-                'next': '/app/',
-            }, headers={'Origin': 'https://goalcal.zhang.sarl'})
-            assert 'This email is already registered.' in dup_email.text
-
-            login_form = await c.get('/_goalcal/login?next=/app/')
-            csrf_login = re.search(r'name="csrf" value="([^"]+)"', login_form.text).group(1)
+            _, code1, _ = auth.request_login_code('Alice.Test@Example.COM')
             logged_in = await c.post('/_goalcal/login', data={
-                'username': 'alice.test@example.com',
-                'password': 'abc123',
-                'csrf': csrf_login,
+                'email': 'Alice.Test@Example.COM',
+                'code': code1,
+                'csrf': csrf,
                 'next': '/app/',
             }, headers={'Origin': 'https://goalcal.zhang.sarl'}, follow_redirects=False)
             assert logged_in.status_code == 303
@@ -662,18 +623,27 @@ def test_open_registration_requires_unique_email_and_allows_email_login(accounts
             me = await c.get('/api/v1/me')
             assert me.status_code == 200
             assert me.json()['email'] == 'alice.test@example.com'
+            uid1 = me.json()['id']
 
-            auth.manage('alice.test@example.com', password='New-Password-2026!')
-            assert (await c.get('/api/v1/me')).status_code == 401
+            # Logging in again with lowercase email reuses the exact same account without creating a duplicate.
+            await c.post('/_goalcal/logout', headers={'Origin': 'https://goalcal.zhang.sarl'}, follow_redirects=False)
+            auth.clear_login_code('alice.test@example.com')
+            _, code2, _ = auth.request_login_code('alice.test@example.com')
             login_form2 = await c.get('/_goalcal/login?next=/app/')
             csrf_login2 = re.search(r'name="csrf" value="([^"]+)"', login_form2.text).group(1)
             logged_in2 = await c.post('/_goalcal/login', data={
-                'username': 'alice.test@example.com',
-                'password': 'New-Password-2026!',
+                'email': 'alice.test@example.com',
+                'code': code2,
                 'csrf': csrf_login2,
                 'next': '/app/',
             }, headers={'Origin': 'https://goalcal.zhang.sarl'}, follow_redirects=False)
             assert logged_in2.status_code == 303
+            me2 = await c.get('/api/v1/me')
+            assert me2.status_code == 200
+            assert me2.json()['id'] == uid1
+
+            auth.manage('alice.test@example.com', disabled=True)
+            assert (await c.get('/api/v1/me')).status_code == 401
 
     asyncio.run(run())
 

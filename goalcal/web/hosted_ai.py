@@ -7,13 +7,14 @@ from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from .. import auth
+from .. import alerts, auth
 from ..config import settings
 from ..llm.client import LLMClient, LLMOutputTruncated
 from ..quota import desktop_quota
 from .admin_auth import can_manage
 from .http import error, response, scoped
-from .schemas import DesktopSignIn, Input
+from .otp_delivery import OtpDeliveryError, client_ip_from_request, issue_and_send_login_code
+from .schemas import DesktopSendCode, DesktopVerifyCode, Input
 
 
 class Completion(Input):
@@ -66,10 +67,40 @@ async def endpoint(request: Request):
 
     action = request.path_params["action"]
     try:
-        if action == "login" and request.method == "POST":
-            fields = await _input(request, DesktopSignIn, 4096)
-            token = await run_in_threadpool(auth.login, fields.username, fields.password, desktop=True)
-            principal = await run_in_threadpool(auth.authenticate, auth.desktop_session_token(token))
+        if action == "send-code" and request.method == "POST":
+            fields = await _input(request, DesktopSendCode, 4096)
+            client_ip = client_ip_from_request(request)
+            try:
+                norm_email, ttl, dev_mode = await run_in_threadpool(
+                    issue_and_send_login_code,
+                    fields.email,
+                    client_ip=client_ip,
+                    lang="zh",
+                    channel="desktop",
+                )
+            except auth.OtpRateLimitError as exc:
+                return error("rate_limited", str(exc), 429)
+            except auth.AuthError as exc:
+                return error("invalid_email", str(exc), 400)
+            except OtpDeliveryError as exc:
+                return error(exc.code, "Unable to send verification email", exc.status)
+            return response({
+                "ok": True,
+                "email": norm_email,
+                "expires_in": ttl,
+                "cooldown": auth.OTP_COOLDOWN_SECONDS,
+                "dev_mode": dev_mode,
+            })
+
+        if action == "verify-code" and request.method == "POST":
+            fields = await _input(request, DesktopVerifyCode, 4096)
+            token, principal, _created = await run_in_threadpool(
+                auth.verify_login_code,
+                fields.email,
+                fields.code,
+                tz=fields.tz or "Asia/Shanghai",
+                desktop=True,
+            )
             result = {"token": token, "username": principal.username, "available": _enabled(),
                       **(await _account_profile(principal))}
             return response(result)
@@ -101,12 +132,20 @@ async def endpoint(request: Request):
                 return error("output_truncated", "Model output was truncated", 422)
             except auth.AuthError:
                 raise
-            except Exception:
+            except Exception as exc:
+                alerts.notify_exception(
+                    category="hosted_ai",
+                    title="桌面端托管 AI 调用失败",
+                    exc=exc,
+                    context={"user_id": principal.user_id},
+                    level="warn",
+                    dedupe_key=f"hosted_ai:{type(exc).__name__}",
+                )
                 return error("provider_unavailable", "Hosted AI provider is unavailable", 503)
             return response({"content": content})
-    except auth.AuthError:
-        if action == "login":
-            return error("credentials_rejected", "Sign-in failed or rate limit was reached", 401)
+    except auth.AuthError as exc:
+        if action == "verify-code":
+            return error("code_rejected", str(exc), 401)
         return error("session_expired", "Desktop session expired", 401)
     except (ValueError, ValidationError):
         return error("invalid_input", "Invalid desktop request", 422)

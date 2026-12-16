@@ -89,9 +89,31 @@ def supervise(commands, path, cloudflare_tunnel):
             if watchdog and watchdog.restart_required():
                 # Exit nonzero after cleaning up the child. launchd KeepAlive
                 # starts a fresh supervisor; each attempt gets a full grace period.
+                from . import alerts
+                alerts.notify(
+                    "Cloudflare 隧道断连触发重启",
+                    "TunnelWatchdog 检测到隧道持续失联，正在重启隧道进程。",
+                    level="warn",
+                    category="tunnel",
+                    dedupe_key="tunnel_watchdog_restart",
+                    blocking=True,
+                    timeout=5.0,
+                )
                 break
             time.sleep(0.25)
         failed = not stopping
+        if failed:
+            from . import alerts
+            exited = [f"{name}(code={child.poll()})" for name, child in children if child.poll() is not None]
+            alerts.notify(
+                "GoalCal 服务进程异常退出",
+                f"受管子进程异常退出：`{', '.join(exited) or 'unknown'}`，服务将由进程管理器拉起。",
+                level="error",
+                category="service",
+                dedupe_key=f"service_exit:{','.join(name for name, _ in children)}",
+                blocking=True,
+                timeout=5.0,
+            )
     finally:
         stop()
         for _, child in children:
@@ -110,4 +132,14 @@ if __name__ == '__main__':
         main()
     except Exception as exc:
         logging.getLogger('goalcal').error('local_command_failed error_type=%s', type(exc).__name__)
+        from . import alerts
+        alerts.notify_exception(
+            category="service",
+            title="GoalCal 命令行/服务启动失败",
+            exc=exc,
+            context={"argv": " ".join(sys.argv[1:]) or "service"},
+            level="error",
+            dedupe_key=f"service_crash:{type(exc).__name__}",
+            blocking=True,
+        )
         raise SystemExit(f'Operation failed ({type(exc).__name__}); check local configuration and backups') from None

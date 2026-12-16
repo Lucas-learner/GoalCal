@@ -10,6 +10,7 @@ import { DesktopModelSettings } from '../components/DesktopModelSettings';
 import { AdminConsoleIcon, LogOutIcon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { RemindersSection } from '../components/RemindersSection';
+import { isStandaloneWebApp, openSafariInstallGuide } from '../components/SafariInstallGuide';
 import { ErrorBanner, SkeletonCard } from '../components/StateFeedback';
 import { WindowGroupEditor, validateWindowGroup } from '../components/TimePreferencesEditor';
 import { type LangPreference, useI18n } from '../i18n';
@@ -32,6 +33,9 @@ type BatchDelete = {
 function archiveKey(item: Pick<ArchivedItem, 'kind' | 'id'>) {
   return `${item.kind}:${item.id}`;
 }
+
+const GITHUB_URL = 'https://github.com/Lucas-learner/GoalCal';
+const MACOS_RELEASE_URL = 'https://github.com/Lucas-learner/GoalCal/releases';
 
 const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   'account',
@@ -670,6 +674,27 @@ export function SettingsPage({ user }: { user: User | undefined }) {
                     <button type="button" className="btn" onClick={handleReplayOnboarding}>
                       {t('重新观看', 'Replay')}
                     </button>
+                  </div>
+                </div>
+                {!user?.desktop && !isStandaloneWebApp() ? (
+                  <div className="setting-row">
+                    <div className="setting-name">{t('添加到主屏幕 / 程序坞', 'Add to Home Screen / Dock')}</div>
+                    <div className="setting-control">
+                      <button type="button" className="btn" onClick={openSafariInstallGuide}>
+                        {t('查看方法', 'How to add')}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                <div className="setting-row">
+                  <div className="setting-name">{t('关于 GoalCal', 'About GoalCal')}</div>
+                  <div className="setting-control setting-control-links">
+                    <a className="btn" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+                      GitHub ↗
+                    </a>
+                    <a className="btn" href={MACOS_RELEASE_URL} target="_blank" rel="noopener noreferrer">
+                      {user?.desktop ? t('检查更新 ↗', 'Check updates ↗') : t('macOS 版本 ↗', 'macOS App ↗')}
+                    </a>
                   </div>
                 </div>
               </div>

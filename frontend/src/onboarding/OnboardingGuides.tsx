@@ -38,16 +38,29 @@ export function OnboardingGuides() {
   const navigate = useNavigate();
   const { activeProposal, recordMutationResult } = useAppState();
   const onboarding = useOnboarding();
-  const { eligible, flowActive, scheduled, calendarSeen, replay } = onboarding;
+  const { eligible, flowActive, scheduled, calendarSeen, replay, replayMode } = onboarding;
   const [muted, setMuted] = useState<string[]>([]);
+  const [walkthroughStep, setWalkthroughStep] = useState(0);
   const [habitsTipSeen, setHabitsTipSeen] = useState(() => readTipSeen(HABITS_TIP_KEY));
 
+  useEffect(() => {
+    if (replayMode === 'interactive') {
+      setMuted([]);
+    } else if (replayMode === 'walkthrough') {
+      setWalkthroughStep(0);
+    }
+  }, [replayMode]);
+
   const handleDismiss = useCallback(() => {
+    if (replayMode === 'interactive') {
+      onboarding.stopReplay();
+      return;
+    }
     onboarding.dismiss();
     recordMutationResult({
       message: t('之后想再看，可到「设置」里重新观看新手引导。', 'Replay the tour anytime from Settings.'),
     });
-  }, [onboarding, recordMutationResult, t]);
+  }, [onboarding, recordMutationResult, replayMode, t]);
 
   const mute = useCallback((id: string) => {
     setMuted((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -64,9 +77,46 @@ export function OnboardingGuides() {
     }
   }, [eligible, flowActive, pathname, onboarding]);
 
-  const showWelcome = (eligible && !flowActive) || replay;
+  const showWelcome = (eligible && !flowActive) || (replayMode === 'interactive' && !flowActive);
+  const showWalkthrough = replayMode === 'walkthrough';
   const showWrapUp = flowActive && scheduled && calendarSeen && onToday;
-  const coachmarksEnabled = flowActive && !showWelcome && !showWrapUp;
+  const coachmarksEnabled = flowActive && !showWelcome && !showWrapUp && !showWalkthrough;
+
+  const walkthroughSteps = [
+    {
+      anchor: 'nav-today',
+      title: t('1/4 · 从「今天」开始', '1/4 · Start from Today'),
+      body: t(
+        '每天打开「今天」，只专注完成当下这一步；计划有变时也能保留进度、随时顺延。',
+        'Open Today each day to focus on the step in front of you—keeping progress even when plans shift.',
+      ),
+    },
+    {
+      anchor: 'nav-goals',
+      title: t('2/4 · 目标拆解', '2/4 · Break down goals'),
+      body: t(
+        '把长期目标拆成可编辑的步骤草稿，确认后再保存，不强迫一次定死。',
+        'Turn long-term goals into editable step drafts you can review and adjust before saving.',
+      ),
+    },
+    {
+      anchor: 'nav-habits',
+      title: t('3/4 · 弹性习惯', '3/4 · Flexible habits'),
+      body: t(
+        '固定日期或每周几次的日常习惯，都能安排、打卡完成与补记。',
+        'Track fixed-day or weekly-frequency habits with scheduling, check-ins, and backfill.',
+      ),
+    },
+    {
+      anchor: 'nav-calendar',
+      title: t('4/4 · 日历排期与同步', '4/4 · Calendar & sync'),
+      body: t(
+        '按你的可用时间排进日历，支持拖拽改期，并可连接 Apple、Google 或 ICS 日历避让冲突。',
+        'Schedule steps around your availability, drag to reschedule, and sync Apple, Google, or ICS calendars.',
+      ),
+    },
+  ];
+  const currentWalkthrough = walkthroughSteps[walkthroughStep] ?? walkthroughSteps[0];
 
   // Cache-only observer: HabitsPage fetches this list itself, we just read it.
   const habitsCache = useQuery({ queryKey: queryKeys.habits, queryFn: api.getHabits, enabled: false });
@@ -88,41 +138,51 @@ export function OnboardingGuides() {
       {showWelcome ? (
         <OnboardingCard
           title={t('欢迎来到 GoalCal', 'Welcome to GoalCal')}
-          body={
-            replay
-              ? t(
-                  'GoalCal 把一个长期目标拆成可编辑的步骤，再按你的可用时间排进日历。每天打开「今天」，完成当下的一步。',
-                  'GoalCal breaks a long-term goal into editable steps and schedules them around your availability. Open Today each day and complete the step in front of you.',
-                )
-              : t(
-                  '从一个想实现的结果开始：描述目标，我们会生成可编辑的步骤草稿，并帮你把第一步排进日历。',
-                  "Start with an outcome that matters: describe your goal, we'll draft editable steps, and help you schedule the first one.",
-                )
-          }
-          onEscape={replay ? onboarding.stopReplay : handleDismiss}
+          body={t(
+            '从一个想实现的结果开始：描述目标，我们会生成可编辑的步骤草稿，并帮你把第一步排进日历。',
+            "Start with an outcome that matters: describe your goal, we'll draft editable steps, and help you schedule the first one.",
+          )}
+          onEscape={handleDismiss}
           actions={
-            replay ? (
-              <button type="button" className="btn primary" onClick={onboarding.stopReplay}>
-                {t('知道了', 'Got it')}
+            <>
+              <button type="button" className="btn" onClick={handleDismiss}>
+                {t('先自己看看', 'Explore on my own')}
               </button>
-            ) : (
-              <>
-                <button type="button" className="btn" onClick={handleDismiss}>
-                  {t('先自己看看', 'Explore on my own')}
-                </button>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => {
-                    onboarding.startFlow();
-                    navigate('/goals/new');
-                  }}
-                >
-                  {t('创建我的第一个目标', 'Create my first goal')}
-                </button>
-              </>
-            )
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  onboarding.startFlow();
+                  navigate('/goals/new');
+                }}
+              >
+                {t('创建我的第一个目标', 'Create my first goal')}
+              </button>
+            </>
           }
+        />
+      ) : null}
+
+      {showWalkthrough ? (
+        <Coachmark
+          key={`walkthrough-${walkthroughStep}`}
+          anchor={currentWalkthrough.anchor}
+          title={currentWalkthrough.title}
+          body={currentWalkthrough.body}
+          onBack={walkthroughStep > 0 ? () => setWalkthroughStep((s) => Math.max(0, s - 1)) : undefined}
+          onDismiss={() => {
+            if (walkthroughStep < walkthroughSteps.length - 1) {
+              setWalkthroughStep((s) => s + 1);
+            } else {
+              onboarding.stopReplay();
+            }
+          }}
+          dismissLabel={
+            walkthroughStep < walkthroughSteps.length - 1
+              ? t('下一步', 'Next')
+              : t('完成', 'Done')
+          }
+          onSkipAll={onboarding.stopReplay}
         />
       ) : null}
 

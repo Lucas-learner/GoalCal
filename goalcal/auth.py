@@ -35,6 +35,12 @@ class AuthError(ValueError):
     pass
 
 
+class OtpRateLimitError(AuthError):
+    def __init__(self, message: str, *, global_limit: bool = False):
+        super().__init__(message)
+        self.global_limit = global_limit
+
+
 @dataclass(frozen=True)
 class Principal:
     user_id: int
@@ -55,6 +61,22 @@ PASSWORD_RESET_TTL_SECONDS = 30 * 60
 _RESET_LIMIT_WINDOW = 900
 _RESET_EMAIL_LIMIT = 3
 _RESET_GLOBAL_LIMIT = 30
+OTP_TTL_SECONDS = 10 * 60
+OTP_COOLDOWN_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+OTP_EMAIL_HOURLY_LIMIT = 8
+OTP_IP_HOURLY_LIMIT = 20
+DEFAULT_OTP_DAILY_LIMIT = 90
+
+
+def otp_daily_limit() -> int:
+    raw = os.getenv('GOALCAL_OTP_DAILY_LIMIT', '').strip()
+    if raw:
+        try:
+            return max(10, min(10000, int(raw)))
+        except ValueError:
+            pass
+    return DEFAULT_OTP_DAILY_LIMIT
 
 
 def session_ttl_seconds() -> int:
@@ -400,3 +422,190 @@ def complete_password_reset(token: str, new_password: str) -> int:
             con.execute('DELETE FROM login_limits WHERE key=?', (digest(row['email'].strip().lower()),))
     log.info('password_reset_completed user_id=%s', uid)
     return uid
+
+
+def _safe_tz(tz: str | None) -> str:
+    cleaned = (tz or '').strip()
+    if cleaned and len(cleaned) <= 64:
+        try:
+            ZoneInfo(cleaned)
+            return cleaned
+        except (ValueError, KeyError):
+            pass
+    return 'Asia/Shanghai'
+
+
+def _generate_unique_username(con: sqlite3.Connection, email: str) -> str:
+    local = email.split('@', 1)[0].lower()
+    base = re.sub(r'[^a-z0-9_]+', '_', local).strip('_')[:24]
+    if len(base) < 3:
+        base = (base + '_user')[:24]
+        if len(base) < 3:
+            base = 'user'
+    candidate = base
+    for _ in range(16):
+        if not con.execute('SELECT 1 FROM users WHERE username=?', (candidate,)).fetchone():
+            return candidate
+        suffix = secrets.token_hex(3)
+        candidate = f'{base[:25]}_{suffix}'
+    return f'u_{secrets.token_hex(6)}'
+
+
+def request_login_code(email: str, *, client_ip: str = 'unknown') -> tuple[str, str, int]:
+    """Generate and persist a 6-digit email OTP with cooldown and rate limits."""
+    norm_email = normalize_email(email)
+    if not norm_email:
+        raise AuthError('请填写有效的邮箱地址')
+
+    now = time.time()
+    day_key = time.strftime('%Y-%m-%d', time.gmtime(now))
+    email_limit_key = f'otp_email:{digest(norm_email)}'
+    global_day_key = f'otp_global_day:{day_key}'
+    cleaned_ip = (client_ip or '').strip()[:128]
+    ip_limit_key = f'otp_ip:{digest(cleaned_ip)}' if cleaned_ip and cleaned_ip != 'unknown' else None
+
+    with connect() as con:
+        con.execute('BEGIN IMMEDIATE')
+        existing_user = con.execute('SELECT disabled FROM users WHERE email=?', (norm_email,)).fetchone()
+        if existing_user and existing_user['disabled']:
+            raise AuthError('该账号已被停用，请联系管理员')
+
+        row = con.execute('SELECT sent_at FROM login_codes WHERE email=?', (norm_email,)).fetchone()
+        if row is not None:
+            elapsed = now - float(row['sent_at'])
+            if elapsed < OTP_COOLDOWN_SECONDS:
+                wait_s = max(1, int(OTP_COOLDOWN_SECONDS - elapsed + 0.999))
+                raise AuthError(f'发送太频繁，请 {wait_s} 秒后重试')
+
+        checks: list[tuple[str, int, int, str, bool]] = [
+            (email_limit_key, OTP_EMAIL_HOURLY_LIMIT, 3600, '该邮箱获取验证码过于频繁，请稍后再试', False),
+            (global_day_key, otp_daily_limit(), 86400, '今日验证码发送额度已达上限，请稍后再试', True),
+        ]
+        if ip_limit_key is not None:
+            checks.append((ip_limit_key, OTP_IP_HOURLY_LIMIT, 3600, '请求过于频繁，请稍后再试', False))
+
+        for key, limit, window, err_msg, is_global in checks:
+            con.execute(
+                'INSERT INTO login_limits VALUES (?, 0, ?) '
+                'ON CONFLICT(key) DO UPDATE SET attempts=0, reset_at=excluded.reset_at WHERE login_limits.reset_at<=?',
+                (key, now + window, now),
+            )
+            lim_row = con.execute('SELECT attempts FROM login_limits WHERE key=?', (key,)).fetchone()
+            if int(lim_row[0]) >= limit:
+                raise OtpRateLimitError(err_msg, global_limit=is_global)
+
+        for key, *_ in checks:
+            con.execute('UPDATE login_limits SET attempts=attempts+1 WHERE key=?', (key,))
+
+        con.execute('DELETE FROM login_codes WHERE expires_at<=?', (now,))
+        code = f'{secrets.randbelow(1000000):06d}'
+        salt = secrets.token_hex(12)
+        code_hash = digest(f'{salt}:{code}')
+        con.execute(
+            'INSERT INTO login_codes (email, code_hash, salt, expires_at, attempts, sent_at) '
+            'VALUES (?, ?, ?, ?, 0, ?) '
+            'ON CONFLICT(email) DO UPDATE SET '
+            'code_hash=excluded.code_hash, salt=excluded.salt, '
+            'expires_at=excluded.expires_at, attempts=0, sent_at=excluded.sent_at',
+            (norm_email, code_hash, salt, now + OTP_TTL_SECONDS, now),
+        )
+    log.info('login_code_requested')
+    return norm_email, code, OTP_TTL_SECONDS
+
+
+def clear_login_code(email: str) -> None:
+    """Remove an unverified OTP (e.g. if outbound email delivery failed)."""
+    try:
+        norm_email = normalize_email(email)
+    except AuthError:
+        return
+    if not norm_email:
+        return
+    with connect() as con:
+        con.execute('DELETE FROM login_codes WHERE email=?', (norm_email,))
+
+
+def verify_login_code(
+    email: str,
+    code: str,
+    *,
+    tz: str = 'Asia/Shanghai',
+    desktop: bool = False,
+) -> tuple[str, Principal, bool]:
+    """Verify a 6-digit email OTP, auto-create the account if new, and issue a session token."""
+    try:
+        norm_email = normalize_email(email)
+    except AuthError:
+        norm_email = None
+    clean_code = re.sub(r'\s+', '', str(code or ''))
+    if not norm_email or not re.fullmatch(r'\d{6}', clean_code):
+        raise AuthError('邮箱或 6 位验证码格式不正确')
+
+    effective_tz = _safe_tz(tz)
+    now = time.time()
+    ttl = session_ttl_seconds()
+    raw_token = secrets.token_urlsafe(32)
+    session_token = desktop_session_token(raw_token) if desktop else raw_token
+
+    failure_reason: str | None = None
+    user_id = 0
+    username = ''
+    user_tz = effective_tz
+    created = False
+
+    with connect() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute(
+            'SELECT code_hash, salt, expires_at, attempts FROM login_codes WHERE email=?',
+            (norm_email,),
+        ).fetchone()
+        if not row:
+            failure_reason = '请先获取验证码'
+        elif now > float(row['expires_at']):
+            con.execute('DELETE FROM login_codes WHERE email=?', (norm_email,))
+            failure_reason = '验证码已过期，请重新获取'
+        elif int(row['attempts']) >= OTP_MAX_ATTEMPTS:
+            con.execute('DELETE FROM login_codes WHERE email=?', (norm_email,))
+            failure_reason = '错误次数过多，请重新获取验证码'
+        else:
+            actual_hash = digest(f"{row['salt']}:{clean_code}")
+            if not secrets.compare_digest(row['code_hash'], actual_hash):
+                con.execute('UPDATE login_codes SET attempts=attempts+1 WHERE email=?', (norm_email,))
+                failure_reason = '验证码不正确'
+            else:
+                con.execute('DELETE FROM login_codes WHERE email=?', (norm_email,))
+                user_row = con.execute('SELECT * FROM users WHERE email=?', (norm_email,)).fetchone()
+                if user_row:
+                    if user_row['disabled']:
+                        failure_reason = '该账号已被停用，请联系管理员'
+                    else:
+                        user_id = int(user_row['id'])
+                        username = user_row['username'] or _generate_unique_username(con, norm_email)
+                        if not user_row['username']:
+                            con.execute('UPDATE users SET username=? WHERE id=?', (username, user_id))
+                        user_tz = user_row['tz'] or effective_tz
+                        con.execute('UPDATE users SET last_login_at=CURRENT_TIMESTAMP WHERE id=?', (user_id,))
+                        created = False
+                else:
+                    username = _generate_unique_username(con, norm_email)
+                    display_name = norm_email.split('@', 1)[0][:50] or username
+                    user_id = int(
+                        con.execute(
+                            'INSERT INTO users (name, username, email, password_hash, tz, disabled, created_at, last_login_at) '
+                            'VALUES (?, ?, ?, NULL, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
+                            (display_name, username, norm_email, effective_tz),
+                        ).lastrowid
+                    )
+                    user_tz = effective_tz
+                    created = True
+
+                if failure_reason is None:
+                    con.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
+                    con.execute(
+                        'INSERT INTO auth_sessions VALUES (?, ?, ?)',
+                        (digest(session_token), user_id, now + ttl),
+                    )
+    if failure_reason is not None:
+        raise AuthError(failure_reason)
+    log.info('login_code_verified user_id=%s created=%s desktop=%s', user_id, created, desktop)
+    return raw_token, Principal(user_id, username, user_tz, norm_email), created

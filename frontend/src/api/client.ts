@@ -264,7 +264,9 @@ export const api = {
   getMe: () => apiGet<User>('/me'),
   getDesktopModel: () => apiGet<DesktopModelSettings>('/desktop/model'),
   getDesktopAccount: () => apiGet<DesktopAccount>('/desktop/account'),
-  signInDesktop: (body: { username: string; password: string }) =>
+  sendDesktopCode: (body: { email: string }) =>
+    apiWrite<{ ok: boolean; email: string; expires_in: number; cooldown: number }>('/desktop/account/send-code', 'POST', body),
+  signInDesktop: (body: { email: string; code: string; tz?: string }) =>
     apiWrite<DesktopAccount>('/desktop/account', 'POST', body),
   signOutDesktop: () => apiWrite<DesktopAccount>('/desktop/account', 'DELETE', {}),
   setDesktopAIMode: (mode: DesktopAIMode) =>

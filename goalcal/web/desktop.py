@@ -75,17 +75,31 @@ def _test_connection(lang, config=None):
 
 
 def account_action(action, body, lang):
+    from .auth_pages import localize_auth_error
+
     try:
+        if action == "desktop_account_send_code":
+            return desktop_account.send_code(body["email"].strip())
         if action == "desktop_account_login":
-            return desktop_account.sign_in(body["username"].strip(), body["password"])
+            return desktop_account.verify_code(
+                body["email"].strip(),
+                body["code"].strip(),
+                tz=(body.get("tz") or "Asia/Shanghai").strip(),
+            )
         if action == "desktop_account_logout":
             return desktop_account.sign_out()
         if action == "desktop_account_mode":
             return desktop_account.set_mode(body["mode"])
         return desktop_account.status()
     except desktop_account.HostedError as exc:
+        if exc.detail and exc.code in {"invalid_email", "rate_limited", "code_rejected"}:
+            raise ApiError(exc.code, localize_auth_error(exc.detail, lang), 422) from None
         messages = {
-            "credentials_rejected": ("登录失败，请检查账号和密码，或稍后重试。", "Sign-in failed. Check your credentials or retry later."),
+            "code_rejected": ("验证码错误或已过期，请重新获取。", "Verification code is invalid or expired. Please request a new one."),
+            "invalid_email": ("请输入有效的邮箱地址。", "Please enter a valid email address."),
+            "rate_limited": ("请求过于频繁，请稍后再试。", "Too many requests. Please try again later."),
+            "send_failed": ("验证码邮件发送失败，请稍后重试。", "Unable to send verification email right now. Please try again later."),
+            "smtp_missing": ("服务端尚未配置邮件发送，请联系管理员。", "Outbound email is not configured on the server."),
             "session_expired": ("请重新登录 GoalCal。", "Sign in to GoalCal again."),
             "personal_key_required": ("请先保存自己的 API Key。", "Save your own API key first."),
         }

@@ -841,8 +841,26 @@ def process_notification_outbox_once(
                 )
             except mailer.MailerError as exc:
                 err_msg = str(exc)
+                from .. import alerts
+                alerts.notify_exception(
+                    category="email_reminder",
+                    title="邮件提醒发送失败",
+                    exc=exc,
+                    context={"outbox_id": outbox_id},
+                    level="error",
+                    dedupe_key=f"reminder_mail:{type(exc).__name__}",
+                )
             except Exception as exc:
                 err_msg = f"Unexpected mail error ({type(exc).__name__})"
+                from .. import alerts
+                alerts.notify_exception(
+                    category="email_reminder",
+                    title="邮件提醒发送异常",
+                    exc=exc,
+                    context={"outbox_id": outbox_id},
+                    level="error",
+                    dedupe_key=f"reminder_mail:{type(exc).__name__}",
+                )
 
         with db.get_engine().connect() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")

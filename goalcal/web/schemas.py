@@ -13,9 +13,14 @@ class DesktopModelInput(Input):
     api_key: str | None = Field(default=None, max_length=4096)
 
 
-class DesktopSignIn(Input):
-    username: str = Field(min_length=1, max_length=256)
-    password: str = Field(min_length=1, max_length=256)
+class DesktopSendCode(Input):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class DesktopVerifyCode(Input):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=6, max_length=12)
+    tz: str | None = Field(default=None, max_length=64)
 
 
 class DesktopAIMode(Input):

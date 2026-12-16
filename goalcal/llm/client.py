@@ -136,6 +136,16 @@ class LLMClient:
             telemetry.emit('llm_failed', user_id=user_id, model=self.model, layer=self.layer,
                            duration_ms=round((time.perf_counter()-started)*1000, 1),
                            error_type=type(exc).__name__)
+            if not settings.desktop and not isinstance(exc, (LLMUnavailable, LLMOutputTruncated)):
+                from .. import alerts
+                alerts.notify_exception(
+                    category="llm",
+                    title="AI 模型调用失败",
+                    exc=exc,
+                    context={"模型": self.model, "层": self.layer or "default"},
+                    level="warn",
+                    dedupe_key=f"llm:{self.layer or 'default'}:{type(exc).__name__}",
+                )
             raise
         telemetry.emit('llm_completed', user_id=user_id, model=self.model, layer=self.layer,
                        duration_ms=round((time.perf_counter()-started)*1000, 1))

@@ -135,4 +135,39 @@ describe('Onboarding tour', () => {
     const requested = fetchMock.mock.calls.map(([input]) => String(input));
     expect(requested.some((url) => url.startsWith('/api/v1/goals'))).toBe(false);
   });
+
+  it('replays the interactive first-goal flow from Settings when the user has no goals', async () => {
+    mockFetch({ onboarding: 'dismissed', goals: [] });
+    renderApp('/settings');
+
+    const replayBtn = await screen.findByRole('button', { name: '重新观看' });
+    await userEvent.click(replayBtn);
+
+    await screen.findByText('欢迎来到 GoalCal');
+    await userEvent.click(screen.getByRole('button', { name: '创建我的第一个目标' }));
+
+    await screen.findByText('你想实现什么？');
+    expect(await screen.findByText('第一步：描述你的目标', {}, { timeout: 2000 })).toBeInTheDocument();
+  });
+
+  it('replays the 4-step walkthrough from Settings when the user already has goals', async () => {
+    mockFetch({ onboarding: 'done', goals: [{ id: 1, title: '已有目标' }] });
+    renderApp('/settings');
+
+    const replayBtn = await screen.findByRole('button', { name: '重新观看' });
+    await userEvent.click(replayBtn);
+
+    expect(await screen.findByText('1/4 · 从「今天」开始')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(await screen.findByText('2/4 · 目标拆解')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '上一步' }));
+    expect(await screen.findByText('1/4 · 从「今天」开始')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+    await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(await screen.findByText('3/4 · 弹性习惯')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(await screen.findByText('4/4 · 日历排期与同步')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(screen.queryByText('4/4 · 日历排期与同步')).not.toBeInTheDocument();
+  });
 });

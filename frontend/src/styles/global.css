@@ -2951,6 +2951,84 @@ label.archived-item-main {
   pointer-events: none;
 }
 
+.safari-install-region {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 48;
+  width: min(360px, calc(100vw - 24px));
+}
+
+.safari-install-card {
+  padding: 14px 16px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-toast);
+}
+
+.safari-install-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.safari-install-title {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--ink);
+}
+
+.safari-install-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.safari-install-close:hover {
+  color: var(--ink);
+}
+
+.safari-install-steps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.safari-install-body {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.safari-install-share-icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin: 0 2px;
+  vertical-align: -2px;
+  color: var(--ink);
+}
+
+.safari-install-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .undo-toast {
   pointer-events: auto;
   display: flex;
@@ -3251,6 +3329,13 @@ label.archived-item-main {
 
   .undo-toast-region {
     bottom: calc(70px + env(safe-area-inset-bottom));
+  }
+
+  .safari-install-region {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: calc(72px + env(safe-area-inset-bottom));
   }
 
   .mobile-nav {
@@ -3662,6 +3747,18 @@ label.archived-item-main {
   height: 38px;
   font-size: 13px;
   font-weight: 400;
+}
+
+.settings-general-card .setting-control-links {
+  width: auto;
+  max-width: none;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-general-card .setting-control-links .btn {
+  text-decoration: none;
+  white-space: nowrap;
 }
 
 .setting-control-text {

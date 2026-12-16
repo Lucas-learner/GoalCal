@@ -30,6 +30,16 @@ function AppleIcon() {
   );
 }
 
+function ShareIcon() {
+  return (
+    <svg className="edition-inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.25v7.5" />
+      <path d="M5.25 5 8 2.25 10.75 5" />
+      <path d="M3.25 7.75v4.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-4.5" />
+    </svg>
+  );
+}
+
 function useReducedMotion() {
   const [reduced, setReduced] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
@@ -50,6 +60,52 @@ export function IntroPage() {
   const { lang, t, setPreference } = useI18n();
   const reducedMotion = useReducedMotion();
   const [activeStory, setActiveStory] = useState<StoryIndex>(0);
+  const [openFaq, setOpenFaq] = useState<number | null>(null);
+
+  const faqs = [
+    {
+      question: t('GoalCal 和普通待办清单、系统日历有什么区别？', 'How is GoalCal different from a to-do list or a regular calendar?'),
+      answer: t(
+        '普通待办清单只记录任务不落时间，系统日历只记录固定日程不帮拆解目标。GoalCal 把两者连起来：帮你把长期目标拆成具体行动，在日历里找到合适空档，并持续跟踪推进。',
+        'To-do lists pile up tasks without time, while calendars track fixed events without breaking down big goals. GoalCal connects both: turning long-term goals into concrete steps, placing them in open slots, and tracking your progress.',
+      ),
+    },
+    {
+      question: t('计划赶不上变化，某天没完成或临时有事怎么办？', 'What if my schedule changes or I miss a day?'),
+      answer: t(
+        '不会打乱全部进度。GoalCal 会保留已完成记录，自动检测时间冲突，帮你顺延或重新安排后续步骤，不需要从头再来。',
+        'You never lose what you already finished. GoalCal keeps your completed progress, detects conflicts, and helps you shift or replan upcoming steps without starting over.',
+      ),
+    },
+    {
+      question: t('AI 会擅自修改我的日程吗？需要自己配置 AI 吗？', 'Will AI change my calendar without asking? Do I need my own AI setup?'),
+      answer: t(
+        '不会。AI 只负责澄清目标、起草计划和推荐时段，所有保存和排期都由你确认。Web 版自带云端 AI 服务开箱即用；macOS 本机版既可登录使用云端 AI 服务，也支持自备 AI 服务。',
+        'Never. AI drafts plans, clarifies goals, and suggests slots, but nothing is saved or scheduled until you confirm. The Web App includes hosted AI service out of the box; the macOS Native App supports both hosted AI service and your own AI setup.',
+      ),
+    },
+    {
+      question: t('支持哪些外部日历？会改动我原有的日程吗？', 'Which calendars are supported? Will it modify my existing events?'),
+      answer: t(
+        '支持 Apple 日历、Google 日历，以及任何支持 ICS 订阅链接的日历。GoalCal 会创建独立的专属子日历存放目标行动，并参考已有日程避让冲突，不会修改你原来的日程。',
+        'GoalCal supports Apple Calendar, Google Calendar, and any calendar with an ICS subscription link. It places goal actions in a dedicated GoalCal sub-calendar and reads existing events to avoid conflicts—never overwriting your original schedule.',
+      ),
+    },
+    {
+      question: t('除了长期目标，日常习惯也能管理吗？', 'Can I track daily or weekly habits, not just long-term goals?'),
+      answer: t(
+        '可以。既支持固定日期的习惯，也支持「每周完成 3 次」这类弹性习惯，支持排入日历、打卡完成与事后补记。',
+        'Yes. You can set fixed-day habits or flexible weekly targets (such as 3 times a week), with calendar scheduling, completion check-ins, and backfill.',
+      ),
+    },
+    {
+      question: t('手机和电脑怎么用最方便？Web 版和 macOS 本机版数据互通吗？', 'How do I use GoalCal across phone and Mac? Do Web and macOS Native share data?'),
+      answer: t(
+        '手机和电脑浏览器可直接用 Web 版，在 Safari 中「分享 → 添加到主屏幕 / 程序坞」即可获得独立应用图标与窗口体验，且共享同一份云端数据。macOS 本机版数据保存在本地设备，适合离线使用，目前与云端数据各自独立。',
+        'Use the Web App in any browser, or add it via Safari (Share → Add to Home Screen / Dock) for a standalone app experience—all synced to your cloud account. The macOS Native App stores data locally on your Mac for offline use and stays separate from cloud data.',
+      ),
+    },
+  ];
 
   const stories = [
     {
@@ -243,9 +299,9 @@ export function IntroPage() {
               </article>
               <article className="feature-card editions-feature" data-reveal>
                 <div className="feature-card-copy editions-header">
-                  <span className="section-kicker">TWO WAYS TO USE</span>
-                  <h3>{t('在线即用，也可以留在你的 Mac 上。', 'Use it online, or keep it local on your Mac.')}</h3>
-                  <p>{t('根据你的习惯选择：浏览器随时打开，或离线运行在 Apple Silicon Mac。', 'Choose what fits your workflow: instant browser access, or a native offline app on Apple Silicon.')}</p>
+                  <span className="section-kicker">WAYS TO USE</span>
+                  <h3>{t('在线即用，放到桌面，或留在你的 Mac 上。', 'Use it online, pin it as an app, or keep it local on your Mac.')}</h3>
+                  <p>{t('按你的习惯选择：浏览器随时打开、从 Safari 添加到桌面，或离线运行在 Mac。', 'Choose what fits your routine: open in a browser, pin from Safari, or run offline on Mac.')}</p>
                 </div>
                 <div className="editions-grid">
                   <div className="edition-panel">
@@ -254,43 +310,92 @@ export function IntroPage() {
                       <span className="edition-badge">{t('推荐入门', 'Instant start')}</span>
                     </div>
                     <h4>{t('Web 在线版', 'Web App')}</h4>
-                    <p>{t('浏览器打开即用，桌面与手机端同源访问。', 'Open in any browser across desktop and mobile.')}</p>
+                    <p>{t('浏览器打开即用，电脑与手机随时同步。', 'Open in any browser across desktop and mobile.')}</p>
                     <div className="feature-point-list">
-                      <span><b>01</b>{t('免安装，登录后随时访问同一份计划', 'No install — sign in to access your plan anywhere')}</span>
-                      <span><b>02</b>{t('支持云端日历双向同步与邮件摘要', 'Cloud calendar sync and proactive email digests')}</span>
-                      <span><b>03</b>{t('开箱即用，无需自行配置模型密钥', 'Ready out of the box without your own API key')}</span>
+                      <span><b>01</b><span>{t('免安装，登录即可访问同一份计划', 'No install — sign in anywhere')}</span></span>
+                      <span><b>02</b><span>{t('支持日历双向同步与邮件摘要', 'Calendar sync and email digests')}</span></span>
+                      <span><b>03</b><span>{t('开箱即用，无需额外配置', 'Ready to use out of the box')}</span></span>
                     </div>
                     <a className="edition-link" href="/_goalcal/register?next=/app/">
                       <span>{t('开始使用 Web 版', 'Get started on Web')}</span>
                       <span aria-hidden="true">↗</span>
                     </a>
                   </div>
+                  <div className="edition-panel edition-panel-safari">
+                    <div className="edition-panel-top">
+                      <span className="section-kicker">SAFARI WEB APP</span>
+                      <span className="edition-badge">iPhone · iPad · Mac</span>
+                    </div>
+                    <h4>{t('添加到主屏幕 / 程序坞', 'Home Screen & Dock')}</h4>
+                    <p>{t('免下载，从 Safari 保存为独立应用图标。', 'Save from Safari as a standalone app icon.')}</p>
+                    <div className="feature-point-list">
+                      <span><b>01</b><span>{lang === 'zh' ? <>iPhone / iPad：轻点 Safari「分享」<ShareIcon />→「添加到主屏幕」</> : <>iPhone / iPad: Share <ShareIcon /> → Add to Home Screen</>}</span></span>
+                      <span><b>02</b><span>{lang === 'zh' ? <>Mac：点击 Safari「分享」<ShareIcon />→「添加到程序坞」</> : <>Mac: Share <ShareIcon /> → Add to Dock</>}</span></span>
+                      <span><b>03</b><span>{t('独立窗口打开，数据与 Web 版实时同步', 'Opens like an app, synced with Web')}</span></span>
+                    </div>
+                    <a className="edition-link" href="/_goalcal/login?next=%2Fapp%2F%3Finstall%3Dsafari">
+                      <span>{t('进入应用并添加', 'Open app to add')}</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  </div>
                   <div className="edition-panel edition-panel-local">
                     <div className="edition-panel-top">
                       <span className="section-kicker">MACOS NATIVE</span>
-                      <span className="edition-badge">Apple Silicon · macOS 14+</span>
+                      <span className="edition-badge">Apple Silicon</span>
                     </div>
                     <h4>{t('macOS 本机版', 'macOS Native App')}</h4>
-                    <p>{t('独立运行在你的 Mac，数据留在本地设备。', 'Runs natively on your Mac with local-first storage.')}</p>
+                    <p>{t('独立运行在你的 Mac，数据保存在本地。', 'Runs natively on your Mac with local data.')}</p>
                     <div className="feature-point-list">
-                      <span><b>01</b>{t('本地 SQLite 存储，无需账号即可离线使用', 'Local SQLite database — works offline without an account')}</span>
-                      <span><b>02</b>{t('支持自带 API Key、本地 Ollama，或登录使用服务器 AI', 'Bring your own API key, local Ollama, or sign in for hosted AI')}</span>
-                      <span><b>03</b>{t('开源安装包与 SHA-256 校验托管于 GitHub Releases', 'Open-source DMG and SHA-256 checksums on GitHub Releases')}</span>
+                      <span><b>01</b><span>{t('数据存在本机，无需账号即可离线使用', 'Data stays on your Mac — works offline')}</span></span>
+                      <span><b>02</b><span>{t('支持自备 AI 服务，或登录使用云端 AI 服务', 'Use your own AI setup or hosted AI service')}</span></span>
+                      <span><b>03</b><span>{t('免费开源安装包，直接下载即可运行', 'Free open-source installer, ready to run')}</span></span>
                     </div>
                     <a className="edition-link" href={MACOS_RELEASE_URL} target="_blank" rel="noopener noreferrer">
                       <AppleIcon />
                       <span>{t('下载 macOS 本机版', 'Download for macOS')}</span>
                       <span aria-hidden="true">↗</span>
                     </a>
-                    <p className="edition-note">
-                      {t(
-                        '本机数据目前独立保存；首次打开如提示「无法验证开发者」，在系统设置 → 隐私与安全性中允许即可。',
-                        'Local data currently stays on-device. If macOS flags an unverified developer on first launch, allow it in System Settings → Privacy & Security.',
-                      )}
-                    </p>
                   </div>
                 </div>
               </article>
+            </div>
+          </div>
+        </section>
+
+        <section className="faq-section" id="faq" aria-labelledby="faq-heading">
+          <div className="intro-container">
+            <div className="section-heading faq-heading" data-reveal>
+              <div>
+                <span className="section-kicker">FAQ</span>
+                <h2 id="faq-heading">{t('常见问题', 'Frequently asked questions')}</h2>
+              </div>
+              <p>{t('关于 GoalCal 的使用方式、日历安全与多端同步。', 'Quick answers about how GoalCal works with your goals, calendars, and devices.')}</p>
+            </div>
+            <div className="faq-list" data-reveal>
+              {faqs.map((item, index) => {
+                const expanded = openFaq === index;
+                return (
+                  <div className={`faq-item${expanded ? ' open' : ''}`} key={index}>
+                    <h3>
+                      <button
+                        type="button"
+                        className="faq-trigger"
+                        aria-expanded={expanded}
+                        aria-controls={`faq-answer-${index}`}
+                        onClick={() => setOpenFaq(expanded ? null : index)}
+                      >
+                        <span>{item.question}</span>
+                        <span className="faq-icon" aria-hidden="true">{expanded ? '−' : '+'}</span>
+                      </button>
+                    </h3>
+                    {expanded ? (
+                      <div className="faq-answer" id={`faq-answer-${index}`}>
+                        <p>{item.answer}</p>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>

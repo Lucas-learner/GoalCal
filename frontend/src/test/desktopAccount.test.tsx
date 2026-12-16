@@ -63,8 +63,36 @@ describe('Desktop settings sections', () => {
     expect(screen.queryByRole('button', { name: '登录 GoalCal' })).toBeNull();
     await user.click(await screen.findByRole('link', { name: '前往通用以登录并使用服务器 AI' }));
     await user.click(await screen.findByRole('button', { name: '登录 GoalCal' }));
-    expect(screen.getByLabelText('用户名或邮箱')).toBeInTheDocument();
+    expect(screen.getByLabelText('邮箱')).toBeInTheDocument();
+    expect(screen.getByLabelText('6 位验证码')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送验证码' })).toBeInTheDocument();
     expect(screen.queryByLabelText('API Key')).toBeNull();
+
+    const sendSpy = vi.spyOn(api, 'sendDesktopCode').mockResolvedValue({
+      ok: true,
+      email: 'alice@example.test',
+      expires_in: 600,
+      cooldown: 60,
+    });
+    const signInSpy = vi.spyOn(api, 'signInDesktop').mockResolvedValue({
+      username: 'alice',
+      email: 'alice@example.test',
+      mode: 'managed',
+      status: 'available',
+    });
+
+    await user.type(screen.getByLabelText('邮箱'), 'alice@example.test');
+    await user.click(screen.getByRole('button', { name: '发送验证码' }));
+    expect(sendSpy).toHaveBeenCalledWith({ email: 'alice@example.test' });
+    expect(await screen.findByText(/验证码已发送至邮箱/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('6 位验证码'), '123456');
+    await user.click(screen.getByRole('button', { name: '登录 GoalCal' }));
+    expect(signInSpy).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'alice@example.test',
+      code: '123456',
+    }));
+    expect(await screen.findByText('alice@example.test')).toBeInTheDocument();
   });
 
   it('displays the signed-in account email in General settings', async () => {
@@ -90,5 +118,7 @@ describe('Desktop settings sections', () => {
 
     expect(await screen.findByText('alice')).toBeInTheDocument();
     expect(screen.getByText('alice@example.test')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'GitHub ↗' })).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal');
+    expect(screen.getByRole('link', { name: '检查更新 ↗' })).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
   });
 });

@@ -22,7 +22,7 @@ function useAnchorElement(anchor: string): HTMLElement | null {
         }) ??
         candidates.find((el) => getComputedStyle(el).display !== 'none') ??
         null;
-      setElement((prev) => (prev && prev.isConnected ? prev : found));
+      setElement(found);
     };
     find();
     const timer = window.setInterval(find, ANCHOR_POLL_MS);
@@ -37,6 +37,7 @@ interface CoachmarkProps {
   title: string;
   body: string;
   onDismiss: () => void;
+  onBack?: () => void;
   onSkipAll?: () => void;
   dismissLabel?: string;
 }
@@ -46,7 +47,7 @@ interface CoachmarkProps {
  * the anchor exists, so callers can render steps for page states that have not
  * mounted yet. The page stays fully interactive while a coachmark is visible.
  */
-export function Coachmark({ anchor, title, body, onDismiss, onSkipAll, dismissLabel }: CoachmarkProps) {
+export function Coachmark({ anchor, title, body, onDismiss, onBack, onSkipAll, dismissLabel }: CoachmarkProps) {
   const { t } = useI18n();
   const element = useAnchorElement(anchor);
   const [, setTick] = useState(0);
@@ -100,9 +101,16 @@ export function Coachmark({ anchor, title, body, onDismiss, onSkipAll, dismissLa
         ) : (
           <span />
         )}
-        <button type="button" className="btn small primary" onClick={onDismiss}>
-          {dismissLabel ?? t('知道了', 'Got it')}
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {onBack ? (
+            <button type="button" className="btn small" onClick={onBack}>
+              {t('上一步', 'Back')}
+            </button>
+          ) : null}
+          <button type="button" className="btn small primary" onClick={onDismiss}>
+            {dismissLabel ?? t('知道了', 'Got it')}
+          </button>
+        </div>
       </div>
     </div>
   );

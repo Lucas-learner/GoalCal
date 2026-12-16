@@ -89,6 +89,8 @@ test('public intro supports bilingual content, chapter navigation and local demo
   await expect(page.locator('.hero-macos a')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
   await page.locator('.editions-feature').scrollIntoViewIfNeeded();
   await expect(page.locator('.editions-feature')).toBeVisible();
+  await expect(page.locator('.edition-panel')).toHaveCount(3);
+  await expect(page.locator('.edition-panel-safari')).toContainText('Home Screen & Dock');
   await expect(page.locator('.edition-panel-local .edition-link')).toHaveAttribute('href', 'https://github.com/Lucas-learner/GoalCal/releases');
   expect(errors).toEqual([]);
 });

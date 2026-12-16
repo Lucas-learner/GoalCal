@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, PlainTextResponse, RedirectResponse, Response, JSONResponse
 from starlette.routing import Route, Mount
 
-from . import auth
+from . import alerts, auth
 from .i18n import normalize_lang
 from .web.auth_pages import (
     COOKIE_NAME,
@@ -36,21 +36,21 @@ from .web.auth_pages import (
     FORM_COOKIE_SECONDS,
     _AUTH_COPY,
     _auth_shell_response,
-    _forgot_password_page,
     _form_token_for,
     _login_page,
     _request_lang,
     _request_theme,
-    _reset_password_page,
     _secure_cookie,
     english_auth_error,
     localize_auth_error,
 )
+from .web.otp_delivery import OtpDeliveryError, client_ip_from_request, issue_and_send_login_code
 
 _PUBLIC_BRAND_ICONS = {
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.ico", "image/x-icon"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
 }
 
 
@@ -153,21 +153,79 @@ def _apply_login_lang(token: str, lang: str) -> None:
         ).update_me({"lang": lang})
 
 
-async def _parse_auth_form(request: Request, *, register: bool = False):
+async def _parse_auth_form(request: Request):
     if not _same_origin_post(request) or not await _small_form(request):
         return None, PlainTextResponse("Invalid form submission", status_code=403)
     form = await request.form()
     next_target = _resolve_app_next(str(form.get("next")) if form.get("next") is not None else None)
     lang = _request_lang(request)
+    email_value = str(form.get("email", "")).strip()
     if not _valid_form_token(request, form):
         return None, _login_page(
             request,
             _AUTH_COPY[lang]["form_expired"],
-            register=register,
+            email_value=email_value,
             next_target=next_target,
             status_code=403,
         )
     return (form, next_target, lang), None
+
+
+async def send_login_code(request: Request) -> Response:
+    lang = _request_lang(request)
+    copy = _AUTH_COPY[lang]
+    if not _same_origin_post(request) or not await _small_form(request):
+        return JSONResponse({"error": "Invalid request"}, status_code=403, headers={"Cache-Control": "no-store"})
+    try:
+        raw_body = await request.body()
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body.strip() else {}
+    except (ValueError, UnicodeDecodeError):
+        return JSONResponse({"error": localize_auth_error("邮箱格式无效", lang)}, status_code=400, headers={"Cache-Control": "no-store"})
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": localize_auth_error("邮箱格式无效", lang)}, status_code=400, headers={"Cache-Control": "no-store"})
+
+    cookie = request.cookies.get(FORM_COOKIE_NAME, "")
+    submitted_csrf = str(payload.get("csrf") or request.headers.get("x-csrf-token") or "")
+    if not (cookie and submitted_csrf and secrets.compare_digest(cookie, submitted_csrf)):
+        return JSONResponse({"error": copy["form_expired"]}, status_code=403, headers={"Cache-Control": "no-store"})
+
+    email_raw = str(payload.get("email", ""))
+    client_ip = client_ip_from_request(request)
+    try:
+        norm_email, ttl, dev_mode = await run_in_threadpool(
+            issue_and_send_login_code,
+            email_raw,
+            client_ip=client_ip,
+            lang=lang,
+            channel="web",
+        )
+    except auth.OtpRateLimitError as exc:
+        return JSONResponse(
+            {"error": localize_auth_error(str(exc), lang)},
+            status_code=429,
+            headers={"Cache-Control": "no-store"},
+        )
+    except auth.AuthError as exc:
+        return JSONResponse(
+            {"error": localize_auth_error(str(exc), lang)},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    except OtpDeliveryError as exc:
+        msg = copy["smtp_missing"] if exc.code == "smtp_missing" else copy["send_failed"]
+        return JSONResponse({"error": msg}, status_code=exc.status, headers={"Cache-Control": "no-store"})
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "email": norm_email,
+            "expires_in": ttl,
+            "cooldown": auth.OTP_COOLDOWN_SECONDS,
+            "dev_mode": dev_mode,
+        },
+        status_code=200,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def login(request: Request) -> Response:
@@ -177,12 +235,23 @@ async def login(request: Request) -> Response:
     if error_response is not None:
         return error_response
     form, next_target, lang = parsed
+    email_raw = str(form.get("email", "")).strip()
+    code_raw = str(form.get("code", "")).strip()
+    tz_raw = str(form.get("tz", "Asia/Shanghai")).strip()
     try:
-        token = await run_in_threadpool(
-            auth.login, str(form.get("username", "")), str(form.get("password", ""))
+        token, _principal, _created = await run_in_threadpool(
+            auth.verify_login_code,
+            email_raw,
+            code_raw,
+            tz=tz_raw,
         )
     except auth.AuthError as exc:
-        return _login_page(request, localize_auth_error(str(exc), lang), next_target=next_target)
+        return _login_page(
+            request,
+            localize_auth_error(str(exc), lang),
+            email_value=email_raw,
+            next_target=next_target,
+        )
     cookie_lang = normalize_lang(request.cookies.get(LANG_COOKIE_NAME))
     if cookie_lang:
         await run_in_threadpool(_apply_login_lang, token, cookie_lang)
@@ -196,202 +265,11 @@ async def login(request: Request) -> Response:
 
 
 async def register(request: Request) -> Response:
-    if request.method == "GET":
-        return _login_page(request, register=True, next_target=_resolve_app_next(request.query_params.get("next")))
-    parsed, error_response = await _parse_auth_form(request, register=True)
-    if error_response is not None:
-        return error_response
-    form, next_target, lang = parsed
-    try:
-        await run_in_threadpool(
-            auth.create_user,
-            str(form.get("username", "")), str(form.get("password", "")),
-            str(form.get("tz", "Asia/Shanghai")), str(form.get("invitation", "")),
-            email=str(form.get("email", "")) if form.get("email") is not None else None,
-        )
-    except auth.AuthError as exc:
-        return _login_page(request, localize_auth_error(str(exc), lang), register=True, next_target=next_target)
-    return _login_page(request, _AUTH_COPY[lang]["created"], next_target=next_target, info_notice=True)
-
-
-def _build_password_reset_email(reset_url: str, username: str) -> tuple[str, str, str]:
-    subject = "GoalCal 密码重置 / Password Reset"
-    safe_user = html.escape(username)
-    safe_url = html.escape(reset_url, quote=True)
-    text_body = (
-        f"你好 {username}：\n\n"
-        "我们收到了你的 GoalCal 密码重置请求。请点击下方链接设置新密码（30 分钟内有效，仅可使用一次）：\n"
-        f"{reset_url}\n\n"
-        "如果这不是你本人操作，请忽略此邮件，你的密码不会发生任何变化。\n\n"
-        "—\n"
-        f"Hi {username},\n\n"
-        "We received a request to reset your GoalCal password. Open the link below to set a new password "
-        "(valid for 30 minutes, one-time use):\n"
-        f"{reset_url}\n\n"
-        "If you did not request this, you can safely ignore this email."
-    )
-    html_body = (
-        '<!doctype html><html><body style="margin:0;padding:24px;background:#fafaf8;color:#1d1d1f;'
-        'font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Display\',\'PingFang SC\',Arial,sans-serif;">'
-        '<div style="max-width:520px;margin:0 auto;background:#fffefd;border:1px solid rgba(29,29,31,0.1);'
-        'border-radius:13px;padding:24px;">'
-        '<div style="font-size:16px;font-weight:700;margin-bottom:12px;">GoalCal</div>'
-        f'<p style="font-size:14px;line-height:1.6;margin:0 0 12px;">你好 {safe_user}，</p>'
-        '<p style="font-size:14px;line-height:1.6;margin:0 0 18px;color:#4a4a4f;">'
-        '请点击下方按钮重置你的 GoalCal 密码（链接 <strong>30 分钟</strong>内有效，仅可使用一次）：</p>'
-        f'<p style="margin:0 0 18px;"><a href="{safe_url}" '
-        'style="display:inline-block;padding:10px 18px;background:#303638;color:#ffffff;'
-        'text-decoration:none;border-radius:9px;font-size:13px;font-weight:600;">重置密码 / Reset password</a></p>'
-        f'<p style="font-size:12px;line-height:1.5;color:#6e6e73;word-break:break-all;margin:0 0 16px;">{safe_url}</p>'
-        '<p style="font-size:12px;line-height:1.5;color:#6e6e73;margin:0;">'
-        '如果这不是你本人发起的请求，请直接忽略本邮件。<br>'
-        'If you did not request a password reset, you can safely ignore this email.</p>'
-        '</div></body></html>'
-    )
-    return subject, text_body, html_body
-
-
-async def forgot_password(request: Request) -> Response:
-    from . import mailer
-
-    caps = mailer.smtp_capabilities()
-    smtp_ok = bool(caps.get("configured"))
-    if request.method == "GET":
-        return _forgot_password_page(
-            request,
-            smtp_configured=smtp_ok,
-            next_target=_resolve_app_next(request.query_params.get("next")),
-        )
-    if not _same_origin_post(request) or not await _small_form(request):
-        return PlainTextResponse("Invalid form submission", status_code=403)
-    form = await request.form()
-    next_target = _resolve_app_next(str(form.get("next")) if form.get("next") is not None else None)
-    lang = _request_lang(request)
-    copy = _AUTH_COPY[lang]
-    email_raw = str(form.get("email", ""))
-    if not _valid_form_token(request, form):
-        return _forgot_password_page(
-            request,
-            copy["form_expired"],
-            smtp_configured=smtp_ok,
-            email_value=email_raw,
-            next_target=next_target,
-            status_code=403,
-        )
-    if not smtp_ok:
-        return _forgot_password_page(
-            request,
-            copy["forgot_smtp_missing"],
-            smtp_configured=False,
-            email_value=email_raw,
-            next_target=next_target,
-            status_code=503,
-        )
-    try:
-        issued = await run_in_threadpool(auth.request_password_reset, email_raw)
-    except auth.AuthError as exc:
-        return _forgot_password_page(
-            request,
-            localize_auth_error(str(exc), lang),
-            smtp_configured=smtp_ok,
-            email_value=email_raw,
-            next_target=next_target,
-        )
-
-    if issued is not None:
-        token, to_email, username = issued
-        public_base = os.getenv("GOALCAL_PUBLIC_URL", "").strip().rstrip("/") or _public_base_url(request).rstrip("/")
-        reset_url = f"{public_base}/_goalcal/reset-password?token={quote(token, safe='')}"
-        if next_target:
-            reset_url += f"&next={quote(next_target, safe='')}"
-        subject, text_body, html_body = _build_password_reset_email(reset_url, username)
-        try:
-            await run_in_threadpool(
-                mailer.send_email,
-                to_address=to_email,
-                subject=subject,
-                text_body=text_body,
-                html_body=html_body,
-            )
-        except mailer.MailerError:
-            logging.getLogger("goalcal.audit").warning("password_reset_email_failed", exc_info=True)
-            return _forgot_password_page(
-                request,
-                copy["forgot_send_failed"],
-                smtp_configured=smtp_ok,
-                email_value=email_raw,
-                next_target=next_target,
-                status_code=502,
-            )
-
-    return _forgot_password_page(
-        request,
-        copy["forgot_sent"],
-        info_notice=True,
-        smtp_configured=smtp_ok,
-        next_target=next_target,
-    )
-
-
-async def reset_password(request: Request) -> Response:
-    if request.method == "GET":
-        token = request.query_params.get("token", "").strip()
-        next_target = _resolve_app_next(request.query_params.get("next"))
-        valid = await run_in_threadpool(auth.verify_password_reset_token, token)
-        return _reset_password_page(
-            request,
-            token=token,
-            token_valid=valid,
-            next_target=next_target,
-        )
-    if not _same_origin_post(request) or not await _small_form(request):
-        return PlainTextResponse("Invalid form submission", status_code=403)
-    form = await request.form()
-    next_target = _resolve_app_next(str(form.get("next")) if form.get("next") is not None else None)
-    token = str(form.get("token", "")).strip()
-    lang = _request_lang(request)
-    copy = _AUTH_COPY[lang]
-    if not _valid_form_token(request, form):
-        valid = await run_in_threadpool(auth.verify_password_reset_token, token)
-        return _reset_password_page(
-            request,
-            copy["form_expired"],
-            token=token,
-            token_valid=valid,
-            next_target=next_target,
-            status_code=403,
-        )
-    password = str(form.get("password", ""))
-    confirm_password = str(form.get("confirm_password", ""))
-    if password != confirm_password:
-        valid = await run_in_threadpool(auth.verify_password_reset_token, token)
-        return _reset_password_page(
-            request,
-            localize_auth_error("两次输入的密码不一致", lang),
-            token=token,
-            token_valid=valid,
-            next_target=next_target,
-        )
-    try:
-        await run_in_threadpool(auth.complete_password_reset, token, password)
-    except auth.AuthError as exc:
-        msg = str(exc)
-        is_token_err = "重置链接无效" in msg
-        return _reset_password_page(
-            request,
-            localize_auth_error(msg, lang),
-            token="" if is_token_err else token,
-            token_valid=not is_token_err,
-            next_target=next_target,
-        )
-    response = _login_page(
-        request,
-        copy["password_reset_done"],
-        next_target=next_target,
-        info_notice=True,
-    )
-    response.delete_cookie(COOKIE_NAME, path="/")
-    return response
+    """Unified email OTP flow: redirect legacy /register links to /login."""
+    raw_next = request.query_params.get("next")
+    next_target = _resolve_app_next(raw_next) if raw_next is not None else None
+    location = f"/_goalcal/login?next={quote(next_target, safe='/')}" if next_target else "/_goalcal/login"
+    return RedirectResponse(location, status_code=302, headers={"Cache-Control": "no-store"})
 
 
 def _safe_auth_next(target: str | None) -> str:
@@ -822,8 +700,16 @@ async def oauth_callback(request: Request) -> Response:
         await run_in_threadpool(_finish_exchange)
     except SyncProviderError:
         return _clear_redirect("/app/settings?section=sync&oauth_error=exchange_failed")
-    except Exception:
+    except Exception as exc:
         logging.getLogger("goalcal.calendar_sync").warning("oauth_callback_failed provider=%s", provider, exc_info=True)
+        alerts.notify_exception(
+            category="calendar_oauth",
+            title="日历 OAuth 回调异常",
+            exc=exc,
+            context={"provider": provider},
+            level="error",
+            dedupe_key=f"oauth_callback:{provider}:{type(exc).__name__}",
+        )
         return _clear_redirect("/app/settings?section=sync&oauth_error=exchange_failed")
 
     return _clear_redirect(f"/app/settings?section=sync&connected={provider}")
@@ -967,8 +853,15 @@ async def _calendar_sync_loop() -> None:
             await run_in_threadpool(sync_due_sources_once)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             log.warning("calendar_sync_background_tick_failed", exc_info=True)
+            alerts.notify_exception(
+                category="worker",
+                title="日历定时同步任务异常",
+                exc=exc,
+                context={"任务": "calendar_sync_loop"},
+                dedupe_key=f"worker:calendar_sync:{type(exc).__name__}",
+            )
 
 
 async def _sync_outbox_loop() -> None:
@@ -981,8 +874,15 @@ async def _sync_outbox_loop() -> None:
             await run_in_threadpool(process_outbox_once)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             log.warning("sync_outbox_tick_failed", exc_info=True)
+            alerts.notify_exception(
+                category="worker",
+                title="双向日历回写任务异常",
+                exc=exc,
+                context={"任务": "sync_outbox_loop"},
+                dedupe_key=f"worker:sync_outbox:{type(exc).__name__}",
+            )
 
 
 async def _reminder_loop() -> None:
@@ -996,8 +896,15 @@ async def _reminder_loop() -> None:
             await run_in_threadpool(process_notification_outbox_once)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             log.warning("reminder_loop_tick_failed", exc_info=True)
+            alerts.notify_exception(
+                category="worker",
+                title="邮件提醒调度任务异常",
+                exc=exc,
+                context={"任务": "reminder_loop"},
+                dedupe_key=f"worker:reminder_loop:{type(exc).__name__}",
+            )
 
 
 @asynccontextmanager
@@ -1024,6 +931,31 @@ from .web.hosted_ai import endpoint as hosted_ai_endpoint
 from .web.admin_console import console as admin_console
 
 
+async def _unhandled_exception(request: Request, exc: Exception) -> Response:
+    logging.getLogger("goalcal.http").error(
+        "unhandled_server_error method=%s path=%s error_type=%s",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+        exc_info=True,
+    )
+    alerts.notify_exception(
+        category="server_500",
+        title="服务端未捕获异常 (500)",
+        exc=exc,
+        context={"请求": f"{request.method} {request.url.path}"},
+        level="error",
+        dedupe_key=f"server_500:{request.method}:{request.url.path}:{type(exc).__name__}",
+    )
+    if request.url.path.startswith(("/api/", "/_goalcal/desktop-ai/", "/_goalcal/login-code/")):
+        return JSONResponse(
+            {"error": {"code": "internal_error", "message": "Internal server error"}},
+            status_code=500,
+            headers={"Cache-Control": "no-store"},
+        )
+    return PlainTextResponse("Internal server error", status_code=500, headers={"Cache-Control": "no-store"})
+
+
 app = Starlette(
     routes=[
         Route("/_goalcal/health", health, methods=["GET", "HEAD"]),
@@ -1033,6 +965,7 @@ app = Starlette(
         Route("/favicon.svg", public_brand_icon, methods=["GET", "HEAD"]),
         Route("/favicon.ico", public_brand_icon, methods=["GET", "HEAD"]),
         Route("/apple-touch-icon.png", public_brand_icon, methods=["GET", "HEAD"]),
+        Route("/manifest.webmanifest", public_brand_icon, methods=["GET", "HEAD"]),
         Route("/calendar/feed/{filename:str}", calendar_feed, methods=["GET", "HEAD"]),
         Route("/calendar/webhook/google", google_webhook, methods=["POST"]),
         Route("/calendar/webhook/outlook", outlook_webhook, methods=["GET", "POST"]),
@@ -1041,14 +974,14 @@ app = Starlette(
         Route("/app", lambda request: RedirectResponse("/app/", status_code=307)),
         Route("/_goalcal/oauth/{provider:str}/start", oauth_start, methods=["GET"]),
         Route("/_goalcal/oauth/{provider:str}/callback", oauth_callback, methods=["GET"]),
+        Route("/_goalcal/login-code/send", send_login_code, methods=["POST"]),
         Route("/_goalcal/login", login, methods=["GET", "POST"]),
         Route("/_goalcal/register", register, methods=["GET", "POST"]),
-        Route("/_goalcal/forgot-password", forgot_password, methods=["GET", "POST"]),
-        Route("/_goalcal/reset-password", reset_password, methods=["GET", "POST"]),
         Route("/_goalcal/logout", logout, methods=["POST"]),
         Route("/_goalcal/lang", set_language, methods=["GET"]),
         Route("/{path:path}", root_or_not_found, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     ],
     middleware=[Middleware(GZipMiddleware, minimum_size=500)],
+    exception_handlers={Exception: _unhandled_exception},
     lifespan=_lifespan,
 )

@@ -26,9 +26,10 @@ class Account:
 
 
 class HostedError(RuntimeError):
-    def __init__(self, code: str):
-        super().__init__(code)
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(detail or code)
         self.code = code
+        self.detail = detail
 
 
 def read_account() -> Account:
@@ -58,9 +59,26 @@ def _call(action, *, body=None, token="", timeout=6):
     except httpx2.HTTPError:
         raise HostedError("offline") from None
     if response.status_code == 401:
-        raise HostedError("credentials_rejected" if action == "login" else "session_expired")
+        detail = ""
+        try:
+            detail = str((response.json() or {}).get("error", {}).get("message") or "")
+        except (ValueError, AttributeError):
+            pass
+        raise HostedError("code_rejected" if action == "verify-code" else "session_expired", detail)
+    if response.status_code == 400 and action == "send-code":
+        detail = ""
+        try:
+            detail = str((response.json() or {}).get("error", {}).get("message") or "")
+        except (ValueError, AttributeError):
+            pass
+        raise HostedError("invalid_email", detail)
     if response.status_code == 429 and action != "status":
-        raise HostedError("quota_exhausted")
+        detail = ""
+        try:
+            detail = str((response.json() or {}).get("error", {}).get("message") or "")
+        except (ValueError, AttributeError):
+            pass
+        raise HostedError("rate_limited" if action == "send-code" else "quota_exhausted", detail)
     try:
         data = response.json()
         if response.is_success and isinstance(data, dict):
@@ -69,6 +87,9 @@ def _call(action, *, body=None, token="", timeout=6):
             return {**data, "available": False, "quota_exhausted": True}
         if response.status_code == 422 and data.get("error", {}).get("code") == "output_truncated":
             raise HostedError("output_truncated")
+        if action == "send-code" and response.status_code in {502, 503}:
+            code = str(data.get("error", {}).get("code") or "send_failed")
+            raise HostedError(code)
     except (ValueError, AttributeError):
         pass
     raise HostedError("unavailable" if response.status_code != 404 else "offline")
@@ -89,8 +110,18 @@ def _with_profile(account: Account, payload: dict) -> Account:
                    can_manage=payload.get("can_manage") is True)
 
 
-def sign_in(username: str, password: str):
-    payload = _call("login", body={"username": username, "password": password})
+def send_code(email: str) -> dict:
+    payload = _call("send-code", body={"email": email}, timeout=12)
+    return {
+        "ok": True,
+        "email": str(payload.get("email") or email),
+        "expires_in": int(payload.get("expires_in") or 600),
+        "cooldown": int(payload.get("cooldown") or 60),
+    }
+
+
+def verify_code(email: str, code: str, tz: str = "Asia/Shanghai"):
+    payload = _call("verify-code", body={"email": email, "code": code, "tz": tz}, timeout=10)
     if not isinstance(payload.get("token"), str) or not isinstance(payload.get("username"), str):
         raise HostedError("unavailable")
     with _lock:

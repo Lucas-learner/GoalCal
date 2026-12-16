@@ -736,6 +736,21 @@ async def endpoint(request: Request, *, action, schema=None):
         return error('invalid_input', pick(lang, '输入无效，请检查日期、时间和内容。', 'Invalid input; please check dates, times, and fields.'), 422)
     except (OperationalError, IntegrityError):
         return error('write_conflict', pick(lang, '数据正在更新，请稍后使用同一操作编号重试。', 'Data is currently updating; retry shortly with the same key.'), 409)
+    except Exception as exc:
+        import logging
+        from .. import alerts
+        logging.getLogger('goalcal.http').error(
+            'api_unhandled_error action=%s error_type=%s', action, type(exc).__name__, exc_info=True
+        )
+        alerts.notify_exception(
+            category='api_500',
+            title='Web API 内部异常 (500)',
+            exc=exc,
+            context={'action': action, 'path': request.url.path},
+            level='error',
+            dedupe_key=f'api_500:{action}:{type(exc).__name__}',
+        )
+        return error('internal_error', pick(lang, '服务器内部异常，请稍后重试。', 'Internal server error. Please try again later.'), 500)
 
 
 SPECS = [
@@ -747,7 +762,8 @@ SPECS = [
     ('/desktop/model/setup', 'POST', 'desktop_model_setup', schemas.DesktopModelInput),
     ('/desktop/model/skip-setup', 'POST', 'desktop_model_skip_setup', None),
     ('/desktop/account', 'GET', 'desktop_account', None),
-    ('/desktop/account', 'POST', 'desktop_account_login', schemas.DesktopSignIn),
+    ('/desktop/account/send-code', 'POST', 'desktop_account_send_code', schemas.DesktopSendCode),
+    ('/desktop/account', 'POST', 'desktop_account_login', schemas.DesktopVerifyCode),
     ('/desktop/account', 'DELETE', 'desktop_account_logout', None),
     ('/desktop/account/mode', 'PUT', 'desktop_account_mode', schemas.DesktopAIMode),
     ('/today','GET','today',None),('/goals','GET','goals',None),

@@ -12,6 +12,7 @@ import { useAppState } from '../state/AppStateContext';
 import { BrandMark } from './BrandMark';
 import { CalendarIcon, HomeIcon, RepeatIcon, SettingsIcon, TargetIcon } from './Icons';
 import { ProposalModal } from './ProposalModal';
+import { SafariInstallGuide } from './SafariInstallGuide';
 import { ErrorBanner } from './StateFeedback';
 
 const AssistantDrawer = lazy(() =>
@@ -111,8 +112,8 @@ export function AppShell({
 
   const navItems = [
     { to: '/', label: t('今天', 'Today'), icon: <HomeIcon />, end: true, tour: 'nav-today' },
-    { to: '/goals', label: t('目标', 'Goals'), icon: <TargetIcon />, end: false, tour: undefined },
-    { to: '/habits', label: t('习惯', 'Habits'), icon: <RepeatIcon />, end: false, tour: undefined },
+    { to: '/goals', label: t('目标', 'Goals'), icon: <TargetIcon />, end: false, tour: 'nav-goals' },
+    { to: '/habits', label: t('习惯', 'Habits'), icon: <RepeatIcon />, end: false, tour: 'nav-habits' },
     { to: '/calendar', label: t('日历', 'Calendar'), icon: <CalendarIcon />, end: false, tour: 'nav-calendar' },
   ];
 
@@ -200,6 +201,8 @@ export function AppShell({
       <ProposalModal timezone={timezone} />
 
       <OnboardingGuides />
+
+      <SafariInstallGuide desktop={user?.desktop} />
 
       {undoEntry ? (
         <div className="undo-toast-region" aria-live="polite">

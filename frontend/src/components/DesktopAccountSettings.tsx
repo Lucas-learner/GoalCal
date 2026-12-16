@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -57,10 +57,21 @@ export function DesktopAccountSettings({ onComplete }: { onComplete?: () => void
   const query = useDesktopAccount();
   const account = query.data;
   const [showSignIn, setShowSignIn] = useState(false);
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [codeSentNote, setCodeSentNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
 
   async function run(action: () => Promise<DesktopAccount>) {
     setBusy(true);
@@ -69,7 +80,8 @@ export function DesktopAccountSettings({ onComplete }: { onComplete?: () => void
     try {
       const updated = await action();
       queryClient.setQueryData(desktopAccountKey, updated);
-      setPassword('');
+      setCode('');
+      setCodeSentNote('');
       setShowSignIn(false);
       if (updated.username) onComplete?.();
     } catch (failure) {
@@ -79,9 +91,38 @@ export function DesktopAccountSettings({ onComplete }: { onComplete?: () => void
     }
   }
 
+  async function requestCode() {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError(new Error(t('请先输入邮箱地址。', 'Please enter your email address first.')));
+      return;
+    }
+    setSendingCode(true);
+    setError(null);
+    setCodeSentNote('');
+    try {
+      const res = await api.sendDesktopCode({ email: trimmed });
+      setCooldown(res.cooldown || 60);
+      setCodeSentNote(t(
+        '验证码已发送至邮箱（10 分钟内有效），新邮箱将自动创建账号。',
+        'Verification code sent (valid for 10 minutes). New emails create an account automatically.',
+      ));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure : new Error(t('验证码发送失败。', 'Failed to send verification code.')));
+    } finally {
+      setSendingCode(false);
+    }
+  }
+
   function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void run(() => api.signInDesktop({ username: username.trim(), password }));
+    let tz = 'Asia/Shanghai';
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz;
+    } catch {
+      // keep default
+    }
+    void run(() => api.signInDesktop({ email: email.trim(), code: code.trim(), tz }));
   }
 
   return (
@@ -117,24 +158,36 @@ export function DesktopAccountSettings({ onComplete }: { onComplete?: () => void
       ) : showSignIn ? (
         <form className="card-flat sync-card" onSubmit={signIn}>
           <div className="setting-row">
-            <label className="setting-name" htmlFor="desktop-username">{t('用户名或邮箱', 'Username or email')}</label>
-            <input id="desktop-username" className="input setting-control" value={username} autoComplete="username"
-              onChange={(event) => setUsername(event.target.value)} maxLength={256} disabled={busy} required />
+            <label className="setting-name" htmlFor="desktop-email">{t('邮箱', 'Email')}</label>
+            <input id="desktop-email" className="input setting-control" type="email" value={email} autoComplete="email"
+              placeholder="you@example.com"
+              onChange={(event) => setEmail(event.target.value)} maxLength={254} disabled={busy || sendingCode} required />
           </div>
           <div className="setting-row">
-            <label className="setting-name" htmlFor="desktop-password">{t('密码', 'Password')}</label>
-            <input id="desktop-password" className="input setting-control" type="password" value={password} autoComplete="current-password"
-              onChange={(event) => setPassword(event.target.value)} maxLength={256} disabled={busy} required />
+            <label className="setting-name" htmlFor="desktop-code">{t('6 位验证码', '6-digit code')}</label>
+            <input id="desktop-code" className="input setting-control" type="text" inputMode="numeric" value={code}
+              autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}"
+              placeholder={t('输入 6 位数字验证码', 'Enter 6-digit code')}
+              onChange={(event) => setCode(event.target.value)} disabled={busy} required />
           </div>
+          {codeSentNote ? <p className="muted" role="status">{codeSentNote}</p> : null}
           <div className="actions">
+            <button type="button" className="btn" disabled={busy || sendingCode || cooldown > 0} onClick={() => void requestCode()}>
+              {sendingCode
+                ? t('发送中…', 'Sending…')
+                : cooldown > 0
+                  ? t(`${cooldown}s 后重发`, `Resend (${cooldown}s)`)
+                  : t('发送验证码', 'Send code')}
+            </button>
             <button type="submit" className="btn primary" disabled={busy}>{t('登录 GoalCal', 'Sign in to GoalCal')}</button>
-            <a className="btn" href="https://goalcal.zhang.sarl/_goalcal/register">{t('创建账号', 'Create account')}</a>
           </div>
         </form>
       ) : (
         <div className="settings-account-actions">
           <button type="button" className="settings-action" disabled={query.isLoading} onClick={() => {
-            setUsername(account?.username ?? '');
+            setEmail(account?.email ?? '');
+            setCode('');
+            setCodeSentNote('');
             setShowSignIn(true);
           }}>{account?.username ? t('重新登录', 'Sign in again') : t('登录 GoalCal', 'Sign in to GoalCal')}</button>
           {account?.username ? (
