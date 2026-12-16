@@ -41,6 +41,39 @@ GoalCal 当前版本为 `v0.2.1`（React Web + Python API），提供三种使�
 
 > PWA 实时推送等后续规划见 [TODO](docs/TODO.md)。
 
+## 系统架构与核心机制
+
+GoalCal 将 **生成式 AI（只提建议）** 与 **确定性业务核心（日期计算、冲突避让、显式确认与数据写入）** 严格隔离，所有写入均需用户确认且支持一键撤销。
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="GoalCal 系统架构与信任边界" width="100%" />
+</p>
+
+<details>
+<summary>展开查看核心原理图：L1 路由与安全护栏 / 滚动规划与精力排期 / 双向日历同步</summary>
+
+<br/>
+
+**L1 对话三分支路由与双向安全护栏**（模型超时或故障自动降级至确定性规则解析）：
+
+<p align="center">
+  <img src="docs/assets/l1-routing.svg" alt="L1 对话三分支路由与双向安全护栏" width="100%" />
+</p>
+
+**L2 目标校准、滚动波次规划与零 LLM 昼夜精力排期引擎**：
+
+<p align="center">
+  <img src="docs/assets/planning-scheduler.svg" alt="L2 滚动规划与零 LLM 昼夜精力排期引擎" width="100%" />
+</p>
+
+**Apple iCloud / Google 日历异步双向同步与防循环机制**：
+
+<p align="center">
+  <img src="docs/assets/calendar-sync.svg" alt="异步双向日历同步与防循环机制" width="100%" />
+</p>
+
+</details>
+
 ## 本地开发
 
 环境要求：Python 3.12、Node.js 20.19+ 或 22.12+。从仓库根目录运行：
@@ -84,6 +117,7 @@ E2E 需要本机 Google Chrome，使用专用 8537 端口，不依赖生产账�
 - `goalcal/models.py`、`migrations.py`、`storage.py`、`alerts.py`：SQLite schema 18、事务迁移、备份与飞书异常告警。
 - `deploy/`：云端发布脚本（`cloud.py` / `cloud_remote.py`）、macOS 打包配置及本机 launchd / Cloudflare 配置生成器；`tools/web_preview.py`：隔离预览入口。
 - `docs/brand/`：GoalCal Horizon-G 品牌标志与多配色导出资产。
+- `docs/assets/`：深蓝风格系统架构、L1 安全路由、精力排期与双向日历同步矢量图（SVG）。
 - `var/`：运行数据、日志与备份，不进入 Git。
 
 > 日历按用户 IANA 时区展示，数据库时间统一存储为 UTC。

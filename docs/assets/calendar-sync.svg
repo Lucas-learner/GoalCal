@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 206" width="100%" style="font-family:'PingFang SC','Hiragino Sans GB','Microsoft YaHei',-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;">
+  <defs>
+    <marker id="ar5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3F7A"/>
+    </marker>
+    <marker id="ar5-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C26A1B"/>
+    </marker>
+    <marker id="ar5-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1F7A5A"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="760" height="206" rx="10" fill="#F6F8FB" stroke="#D0DBE8"/>
+
+  <!-- 泳道表头 -->
+  <rect x="16" y="12" width="136" height="26" rx="4" fill="#1A2B45"/>
+  <text x="84" y="29" text-anchor="middle" font-size="9" font-weight="700" fill="#FFFFFF">本地 SQLite 数据库</text>
+  <rect x="196" y="12" width="144" height="26" rx="4" fill="#1F7A5A"/>
+  <text x="268" y="29" text-anchor="middle" font-size="9" font-weight="700" fill="#FFFFFF">后台异步 Outbox 队列</text>
+  <rect x="386" y="12" width="170" height="26" rx="4" fill="#C26A1B"/>
+  <text x="471" y="29" text-anchor="middle" font-size="9" font-weight="700" fill="#FFFFFF">Apple iCloud / Google 日历</text>
+  <rect x="598" y="12" width="146" height="26" rx="4" fill="#2F5BA3"/>
+  <text x="671" y="29" text-anchor="middle" font-size="9" font-weight="700" fill="#FFFFFF">防循环对账器</text>
+
+  <!-- 生命线 -->
+  <line x1="84" y1="38" x2="84" y2="194" stroke="#C3D1E0" stroke-dasharray="4 3"/>
+  <line x1="268" y1="38" x2="268" y2="194" stroke="#C3D1E0" stroke-dasharray="4 3"/>
+  <line x1="471" y1="38" x2="471" y2="194" stroke="#C3D1E0" stroke-dasharray="4 3"/>
+  <line x1="671" y1="38" x2="671" y2="194" stroke="#C3D1E0" stroke-dasharray="4 3"/>
+
+  <!-- Step 1 -->
+  <line x1="84" y1="63" x2="262" y2="63" stroke="#1B3F7A" stroke-width="1.4" marker-end="url(#ar5)"/>
+  <text x="173" y="56" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1A2B45">1. 本地即时提交 + 写入轻量同步任务</text>
+
+  <!-- Step 2 -->
+  <line x1="268" y1="94" x2="465" y2="94" stroke="#C26A1B" stroke-width="1.4" marker-end="url(#ar5-a)"/>
+  <text x="366" y="87" text-anchor="middle" font-size="8.5" font-weight="600" fill="#9A5012">2. 写锁外异步推送至专属「GoalCal」子日历</text>
+
+  <!-- Step 3 -->
+  <line x1="471" y1="125" x2="274" y2="125" stroke="#1F7A5A" stroke-width="1.4" marker-end="url(#ar5-g)"/>
+  <text x="372" y="118" text-anchor="middle" font-size="8.5" font-weight="600" fill="#165B43">3. 记录远端 ETag 版本标签与内容指纹哈希</text>
+
+  <!-- Step 4 -->
+  <line x1="471" y1="156" x2="665" y2="156" stroke="#2F5BA3" stroke-width="1.4" marker-end="url(#ar5)"/>
+  <text x="568" y="149" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1B3F7A">4. Webhook / 轮询拉回 → 命中指纹则忽略回声</text>
+
+  <!-- Step 5 -->
+  <line x1="671" y1="186" x2="90" y2="186" stroke="#1F7A5A" stroke-width="1.4" marker-end="url(#ar5-g)"/>
+  <text x="380" y="179" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1A2B45">5. 无损回写：外部拖拽改期同步本地时间 · 外部删除仅标为「已跳过」（绝不误删目标步骤）</text>
+</svg>

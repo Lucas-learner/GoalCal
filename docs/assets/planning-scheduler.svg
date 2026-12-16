@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 232" width="100%" style="font-family:'PingFang SC','Hiragino Sans GB','Microsoft YaHei',-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;">
+  <defs>
+    <marker id="ar7" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F5BA3"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="760" height="232" rx="10" fill="#F6F8FB" stroke="#D0DBE8"/>
+
+  <!-- 左侧：L2 滚动规划闭环 -->
+  <rect x="12" y="12" width="356" height="208" rx="6" fill="#FFFFFF" stroke="#C5D4E5"/>
+  <rect x="12" y="12" width="356" height="25" rx="6" fill="#2F5BA3"/>
+  <text x="22" y="28.5" font-size="9.2" font-weight="700" fill="#FFFFFF">A. L2 目标校准、滚动波次规划与对话重排</text>
+
+  <rect x="24" y="47" width="332" height="44" rx="5" fill="#EDF2F8" stroke="#9DB6D2"/>
+  <text x="34" y="65" font-size="9" font-weight="700" fill="#1B3F7A">1. 起草前可行性校准</text>
+  <text x="34" y="81" font-size="8" fill="#4E6076">仅在缺少起点、时间偏紧或目标模糊时追问 1–3 个问题</text>
+
+  <line x1="190" y1="91" x2="190" y2="105" stroke="#2F5BA3" stroke-width="1.3" marker-end="url(#ar7)"/>
+
+  <rect x="24" y="107" width="332" height="44" rx="5" fill="#EAF6F1" stroke="#1F7A5A"/>
+  <text x="34" y="125" font-size="9" font-weight="700" fill="#165B43">2. 滚动波次步骤拆解</text>
+  <text x="34" y="141" font-size="8" fill="#4E6076">3–5 阶段路线图 + 近期 4–6 步 · 按真实进度滚动生成下波</text>
+
+  <line x1="190" y1="151" x2="190" y2="165" stroke="#2F5BA3" stroke-width="1.3" marker-end="url(#ar7)"/>
+
+  <rect x="24" y="167" width="332" height="42" rx="5" fill="#FEF6EC" stroke="#E5B98A"/>
+  <text x="34" y="185" font-size="9" font-weight="700" fill="#9A5012">3. 先问后改的对话重排</text>
+  <text x="34" y="200" font-size="8" fill="#4E6076">先问清楚 → 预览改动 → 确认应用（屏蔽标题内时长干扰）</text>
+
+  <!-- 右侧：零 LLM 昼夜精力与多目标排期引擎 -->
+  <rect x="380" y="12" width="368" height="208" rx="6" fill="#FFFFFF" stroke="#B7CBE0"/>
+  <rect x="380" y="12" width="368" height="25" rx="6" fill="#1B3F7A"/>
+  <text x="390" y="28.5" font-size="9.2" font-weight="700" fill="#FFFFFF">B. 零 LLM 昼夜精力曲线与多目标周排期引擎</text>
+
+  <text x="394" y="51" font-size="8.4" font-weight="700" fill="#1A2B45">内置昼夜精力曲线（本地时间 07:00 – 22:00）</text>
+  <line x1="414" y1="75" x2="732" y2="75" stroke="#E8EFF6"/>
+  <line x1="414" y1="104" x2="732" y2="104" stroke="#E8EFF6"/>
+  <line x1="414" y1="133" x2="732" y2="133" stroke="#D0DBE8"/>
+  <text x="408" y="78" text-anchor="end" font-size="7.5" fill="#1B3F7A" font-weight="700">高</text>
+  <text x="408" y="107" text-anchor="end" font-size="7.5" fill="#2F5BA3">中</text>
+  <text x="408" y="136" text-anchor="end" font-size="7.5" fill="#C26A1B">低谷</text>
+
+  <rect x="440" y="56" width="64" height="15" rx="3" fill="#EDF2F8"/>
+  <text x="472" y="66.5" text-anchor="middle" font-size="7.4" fill="#1B3F7A" font-weight="700">上午高峰</text>
+  <rect x="670" y="56" width="62" height="15" rx="3" fill="#EDF2F8"/>
+  <text x="701" y="66.5" text-anchor="middle" font-size="7.4" fill="#1B3F7A" font-weight="700">晚间高峰</text>
+
+  <polygon points="418,137 418.0,104.0 438.4,75.0 458.8,75.0 479.2,75.0 499.6,75.0 520.0,104.0 540.4,133.0 560.8,104.0 581.2,104.0 601.6,104.0 622.0,104.0 642.4,104.0 662.8,104.0 683.2,75.0 703.6,75.0 724.0,104.0 724.0,137" fill="#64B5E5" fill-opacity="0.18"/>
+  <polyline points="418.0,104.0 438.4,75.0 458.8,75.0 479.2,75.0 499.6,75.0 520.0,104.0 540.4,133.0 560.8,104.0 581.2,104.0 601.6,104.0 622.0,104.0 642.4,104.0 662.8,104.0 683.2,75.0 703.6,75.0 724.0,104.0" fill="none" stroke="#1B3F7A" stroke-width="2"/>
+  <circle cx="418.0" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="438.4" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="458.8" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="479.2" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="499.6" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="520.0" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="540.4" cy="133.0" r="3.2" fill="#C26A1B"/>
+  <circle cx="560.8" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="581.2" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="601.6" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="622.0" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="642.4" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="662.8" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <circle cx="683.2" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="703.6" cy="75.0" r="3.2" fill="#1B3F7A"/>
+  <circle cx="724.0" cy="104.0" r="3.2" fill="#64B5E5"/>
+  <text x="418.0" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">07</text>
+  <text x="458.8" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">09</text>
+  <text x="499.6" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">11</text>
+  <text x="540.4" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">13</text>
+  <text x="581.2" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">15</text>
+  <text x="622.0" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">17</text>
+  <text x="662.8" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">19</text>
+  <text x="703.6" y="149" text-anchor="middle" font-size="7.3" fill="#4E6076">21</text>
+
+  <rect x="518" y="81" width="54" height="15" rx="3" fill="#FEF6EC" stroke="#E5B98A" stroke-width="0.6"/>
+  <text x="545" y="91.5" text-anchor="middle" font-size="7.2" fill="#9A5012" font-weight="700">午后低谷</text>
+
+  <rect x="392" y="161" width="344" height="48" rx="5" fill="#F6F8FB" stroke="#D0DBE8"/>
+  <text x="402" y="178" font-size="8" fill="#1A2B45"><tspan font-weight="700" fill="#1B3F7A">硬性约束：</tspan>15 分钟切格 · 10 分钟间隔 · 保护时段 · 每日 ≤4 小时</text>
+  <text x="402" y="197" font-size="8" fill="#1A2B45"><tspan font-weight="700" fill="#165B43">多目标周排期：</tspan>优先级 + 紧迫度 + 1.25× 公平加权 · 解释跳过原因</text>
+</svg>
