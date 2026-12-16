@@ -1,7 +1,7 @@
 # 日历同步设计与演进（V2.2）
 
-> 更新日期：2026-11-24
-> V2.2 的同步表结构于 Schema `v13` 引入。整个应用当前使用 Schema `v16`。
+> 更新日期：2026-12-16
+> V2.2 的同步表结构于 Schema `v13` 引入。整个应用当前使用 Schema `v18`。
 
 GoalCal 已完成 **V1（双向 `.ics` 订阅）→ V2.0（排期冲突联动与来源控制）→ V2.1（Apple iCloud / CalDAV 原生双向同步）→ V2.2（Google Calendar OAuth 实时双向同步）** 的全链路接入。
 
@@ -50,7 +50,7 @@ GoalCal 已完成 **V1（双向 `.ics` 订阅）→ V2.0（排期冲突联动与
 ## 三、OAuth 环境变量说明（可选）
 
 - Apple iCloud / CalDAV **开箱即用**，无需任何第三方平台密钥。
-- 如需开启 Google Calendar 一键 OAuth，只需在 `.env.production`（或环境变量）配置对应凭据并配置回调白名单：
+- 如需开启 Google Calendar 一键 OAuth，只需在云端生产环境文件 `/etc/goalcal-trial.env`（或本地 `.env`）配置对应凭据并配置回调白名单：
   - Google：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`（回调地址：`https://<域名>/_goalcal/oauth/google/callback`）
   - Outlook（未做 / 内部预留代码，暂不配置与启用）：`MICROSOFT_CLIENT_ID`、`MICROSOFT_CLIENT_SECRET`、`MICROSOFT_TENANT_ID`（默认 `common`；预留回调地址：`https://<域名>/_goalcal/oauth/outlook/callback`）
   - 加密主密钥：`GOALCAL_CREDENTIAL_KEY`（未显式设置时，生产环境会自动在数据库同目录生成 `0600` 权限的 `.credential_key`）

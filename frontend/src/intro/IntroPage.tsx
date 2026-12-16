@@ -385,7 +385,12 @@ export function IntroPage() {
                         onClick={() => setOpenFaq(expanded ? null : index)}
                       >
                         <span>{item.question}</span>
-                        <span className="faq-icon" aria-hidden="true">{expanded ? '−' : '+'}</span>
+                        <span className="faq-icon" aria-hidden="true">
+                          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                            <path d="M2.5 7h9" />
+                            {!expanded ? <path d="M7 2.5v9" /> : null}
+                          </svg>
+                        </span>
                       </button>
                     </h3>
                     {expanded ? (

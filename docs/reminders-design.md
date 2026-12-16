@@ -1,6 +1,6 @@
 # 主动提醒与节奏推进设计（Reminders Roadmap）
 
-> 更新日期：2026-11-25
+> 更新日期：2026-12-16
 > 关联路线图：[TODO.md](TODO.md) · [日历同步设计](calendar-sync.md) · [习惯设计](habits-design.md)
 
 ---
@@ -21,7 +21,7 @@ GoalCal 的核心理念是 **“让计划适应生活节奏，而不是惩罚用
 | 阶段 | 路线内容 | 解决的核心场景 | 前置依赖 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **阶段 0** | **原生系统日历闹钟** | 已排定目标块 / 习惯的**准点开始**（iPhone / Watch / Mac / 桌面系统原生强响） | 复用 V2.2 双向同步与 `.ics` 导出 | **已实现** |
-| **阶段 1** | **统一提醒引擎 + SMTP 邮件摘要** | **晚间合并未签到收口**、灵活习惯周中窗口、早间聚焦、目标停滞/周报 | SMTP 凭据（与自助找回密码共用）+ 网页端时区设置 | **已实现** |
+| **阶段 1** | **统一提醒引擎 + SMTP 邮件摘要** | **晚间合并未签到收口**、灵活习惯周中窗口、早间聚焦、目标停滞/周报 | SMTP 凭据（与邮箱 OTP 登录验证码共用）+ 网页端时区设置 | **已实现** |
 | **阶段 2** | **PWA + VAPID Web Push** | **外部日程冲突实时预警**、块结束 `+15~30min` 轻量签到、未绑日历块前提醒 | 阶段 1 提醒引擎与 `notification_outbox` | 待开发 |
 | **阶段 3** | **BYO 自定义 Webhook**（可选备忘） | 进阶用户自接 Bark（iOS 强推）、飞书、Telegram 等自定义通知端 | 阶段 1 引擎 + Fernet 凭证加密 | 暂缓（已从 TODO 移出） |
 
@@ -89,7 +89,7 @@ GoalCal 的核心理念是 **“让计划适应生活节奏，而不是惩罚用
 ### 4. 邮件发信通道选型与扩容预案
 - **当前生产选型（已上线）**：**Resend 免费版 + 自有子域 `goalcal.zhang.sarl`**（Tokyo `ap-northeast-1` 节点，发件人 `GoalCal <noreply@goalcal.zhang.sarl>`，标准 SMTP `smtp.resend.com:465` SSL，已在 Cloudflare DNS 仅 DNS 模式下完成 DKIM / SPF / DMARC 认证）。
 - **当前免费容量评估**：免费额度 **100 封/天 · 3,000 封/月**。按默认 opt-in 与合并触发规则（开启后每人实际日均约 0.6–1.0 封），约可覆盖 **60–100 名开启邮件提醒的日活用户**（对应总注册约 150–300 人）；接入阶段 2 PWA 推送分流后可支撑更多用户。
-- **迁移触发阈值**：现阶段不提前迁移；当 Resend 后台监测到**单日发信量连续超过 70 封**或开启邮件提醒的日活接近 60–80 人时再触发扩容/切换。由于 `goalcal/mailer.py` 基于标准 SMTP 实现，**无需改业务代码**，仅修改 `.env.production` 与 Cloudflare DNS 即可切换。
+- **迁移触发阈值**：现阶段不提前迁移；当 Resend 后台监测到**单日发信量连续超过 70 封**或开启邮件提醒的日活接近 60–80 人时再触发扩容/切换（线上另设 `GOALCAL_OTP_DAILY_LIMIT=90` 保护验证码额度）。由于 `goalcal/mailer.py` 基于标准 SMTP 实现，**无需改业务代码**，仅修改云端环境文件 `/etc/goalcal-trial.env` 与 Cloudflare DNS 即可切换。
 - **备选迁移方案**：
   - **Amazon SES**：按量 **$0.10 / 1,000 封**，大规模性价比最高（首次开通需申请移出沙箱）。
   - **阿里云邮件推送 DirectMail**：约 **¥2 / 1,000 封**，面向国内 QQ / 163 / 企业邮箱送达稳定。
@@ -103,8 +103,8 @@ GoalCal 的核心理念是 **“让计划适应生活节奏，而不是惩罚用
 
 ## 五、后续阶段规划摘要（阶段 2 & 备忘）
 
-### 阶段 2：PWA + VAPID Web Push
-- 前端补充 `manifest.webmanifest` 与 Service Worker（`Cache-Control: no-store` 与正确 scope/CSP 策略），后端新增 `push_subscriptions` 表并通过 Web Push 协议投递。
+### 阶段 2：Service Worker + VAPID Web Push
+- `frontend/public/manifest.webmanifest` 与 Safari 安装引导已在 `v0.2.1` 上线；阶段 2 补充 Service Worker（`Cache-Control: no-store` 与正确 scope/CSP 策略），后端新增 `push_subscriptions` 表并通过 Web Push 协议投递。
 - 重点服务实时场景：外部日历新日程触发 `sync_conflicts` 冲突预警、块结束 `+15~30min` 轻量签到提示，以及未绑定系统日历用户的块前提醒（与阶段 0 闹钟互斥去重，避免双响）。
 
 ### 阶段 3：BYO 自定义 Webhook（备忘 / 暂不排期）

@@ -983,6 +983,7 @@ a:focus-visible {
   font: inherit;
   font-size: 16px;
   font-weight: 560;
+  line-height: 1.45;
   letter-spacing: -0.02em;
   text-align: left;
   cursor: pointer;
@@ -995,24 +996,24 @@ a:focus-visible {
 
 .faq-icon {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border: 1px solid #dfe2dc;
-  border-radius: 999px;
   color: #707874;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 1;
-  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+  transition: color 180ms ease;
 }
 
+.faq-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.faq-trigger:hover .faq-icon,
 .faq-item.open .faq-icon {
-  background: #2f3635;
-  border-color: #2f3635;
-  color: #f4f5f2;
+  color: #161918;
 }
 
 .faq-answer {
